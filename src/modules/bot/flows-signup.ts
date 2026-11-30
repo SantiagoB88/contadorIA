@@ -171,10 +171,14 @@ async function verifyCuit(ctx: Ctx, force = false) {
   if (!inSignup(ctx) || !d.cuit) return showWelcome(ctx);
   const study = await signupStudy();
   d.known = !!(await prisma.taxpayer.findUnique({ where: { studyId_cuit: { studyId: study.id, cuit: d.cuit } }, select: { id: true } }));
-  const result = await consultPadron({ studyId: study.id, cuit: d.cuit, channel: "WHATSAPP", force });
+  const result = await consultPadron({ studyId: study.id, cuit: d.cuit, channel: "WHATSAPP", force, requestedFrom: ctx.address });
   if (!result.ok) {
     // Sin ARCA configurado en el servidor no hubo consulta: el alta sigue igual que antes.
     if (result.reason === "SIN_CONEXION") return afterCuit(ctx);
+    if (result.reason === "LIMITE") {
+      ctx.say("Ya se hicieron varias consultas a ARCA desde este número. Seguimos con el alta sin verificar: el estudio revisa tu inscripción.");
+      return afterCuit(ctx);
+    }
     ctx.say(result.message);
     return askCuit(ctx);
   }

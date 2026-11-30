@@ -199,7 +199,15 @@ export async function createRequest(user: CurrentUser, input: NewRequestInput, f
       });
       return request;
     }),
-  );
+  ).catch(async (err) => {
+    // El mismo evento llegó dos veces exactamente a la vez: la clave única dejó pasar uno; este devuelve esa solicitud.
+    if (input.externalRef && isUniqueViolation(err)) {
+      const winner = await prisma.idempotencyKey.findUnique({ where: { key: input.externalRef } });
+      if (winner && winner.userId === user.id) return { duplicateOf: winner.requestId } as const;
+    }
+    throw err;
+  });
+  if ("duplicateOf" in request) return { ok: true, message: "Solicitud enviada.", requestId: request.duplicateOf };
 
   await notify(
     await staffRecipients(user.studyId, null),
@@ -207,6 +215,10 @@ export async function createRequest(user: CurrentUser, input: NewRequestInput, f
     `${user.name} creó una solicitud para ${taxpayer?.name ?? "un alta pendiente"} (${SR_TOPIC_LABEL[input.topic]}).\n\nVer la solicitud:\n${origin}/admin/solicitudes/${request.id}`,
   );
   return { ok: true, message: "Solicitud enviada. Te avisamos por correo cuando el estudio responda.", requestId: request.id };
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "P2002";
 }
 
 /** Solicitud a la que el usuario tiene acceso (sin mensajes), o null. */
@@ -632,10 +644,17 @@ export async function informPayment(
       return request;
     }),
   ).catch((err) => {
-    if (err instanceof PaymentConflict) return null;
+    if (err instanceof PaymentConflict || (externalRef && isUniqueViolation(err))) return null;
     throw err;
   });
-  if (!request) return { ok: false, message: "Este vencimiento ya no está pendiente de pago." };
+  if (!request) {
+    // Si fue el mismo evento repetido a la vez, el otro ya lo informó: se devuelve esa solicitud.
+    const winner = externalRef ? await prisma.idempotencyKey.findUnique({ where: { key: externalRef } }) : null;
+    if (winner && winner.userId === user.id) {
+      return { ok: true, message: "Pago informado. El estudio va a revisar el comprobante.", requestId: winner.requestId };
+    }
+    return { ok: false, message: "Este vencimiento ya no está pendiente de pago." };
+  }
 
   await notify(
     await staffRecipients(user.studyId, null),

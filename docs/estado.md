@@ -1,5 +1,11 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Tope de consultas a ARCA en el alta y solicitudes simultáneas ✅ (30/11/2026, rama `feat/piloto-vps`)
+
+- Alta por WhatsApp: cada número puede consultar en ARCA hasta 5 CUIT distintos y 15 consultas en 24 horas (`SIGNUP_LIMIT` en `src/modules/fiscal/padron.ts`); los resultados reutilizados no cuentan. Pasado el tope, el bot avisa y el alta sigue sin verificar. Nueva columna `PadronCheck.requestedFrom` (SCHEMA_VERSION `padron-limite-1`; se agrega sola al arrancar, sin borrar datos).
+- El mismo evento de WhatsApp procesado dos veces a la vez ya no da error de clave duplicada: devuelve la misma solicitud (también en "informar pago").
+- Pruebas: typecheck OK; `npm run verify` 153/153 (nuevas A5 y R5) + `tests/arca.ts` 10/10.
+
 ## Copias de seguridad del piloto 🟡 (30/11/2026, rama `feat/piloto-vps`)
 
 - Copia diaria verificada de la base y de los archivos (`scripts/backup.mjs`, timer de systemd a las 03:30), 14 copias, y restauración segura (`scripts/restaurar-respaldo.mjs`: revisa primero, aparta lo actual sin borrar). Guía: `docs/copias-de-seguridad.md`.

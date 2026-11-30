@@ -616,8 +616,10 @@ model PadronCheck {
   detail           String? // explicación corta: mensajes de ARCA o motivo de la falla técnica
   channel          String // WEB | WHATSAPP | SISTEMA
   requestedById    String?
+  requestedFrom    String? // número de WhatsApp que la pidió en el alta (para el límite por número)
 
   @@index([studyId, cuit, checkedAt])
+  @@index([requestedFrom, checkedAt])
 }
 
 // Bloqueo corto por emisor, punto de venta y tipo de comprobante para pedir el CAE de a uno (ARCA exige numeración

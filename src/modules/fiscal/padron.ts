@@ -31,6 +31,9 @@ export type PadronStatus = (typeof PADRON_STATUS)[keyof typeof PADRON_STATUS];
 const CONFIRMED: string[] = [PADRON_STATUS.VERIFICADO, PADRON_STATUS.SIN_MONOTRIBUTO];
 /** Una consulta igual reciente se reutiliza (evita consultas repetidas por doble toque o reintentos de WhatsApp). */
 const REUSE_MINUTES = 10;
+// Alta por WhatsApp: tope por número en 24 horas, para que el bot no sirva para consultar CUIT ajenos en cantidad.
+// Los resultados reutilizados no cuentan. Pasado el tope, el alta sigue sin verificar (no se bloquea a nadie).
+export const SIGNUP_LIMIT = { cuits: 5, consultas: 15, horas: 24 };
 
 export type PadronView = { last: PadronCheck | null; verified: PadronCheck | null };
 
@@ -74,11 +77,13 @@ export type ConsultInput = {
   requestedById?: string | null;
   /** true = reintento o "actualizar": consulta aunque haya un resultado reciente (salvo uno de hace menos de un minuto). */
   force?: boolean;
+  /** Número que pide la consulta en el alta por WhatsApp: aplica SIGNUP_LIMIT. */
+  requestedFrom?: string | null;
 };
 
 export type ConsultResult =
   | { ok: true; view: PadronView; reused: boolean }
-  | { ok: false; reason: "CUIT_INVALIDO" | "SIN_CONEXION" | "SIN_ACCESO"; message: string };
+  | { ok: false; reason: "CUIT_INVALIDO" | "SIN_CONEXION" | "SIN_ACCESO" | "LIMITE"; message: string };
 
 export const PADRON_NOT_CONFIGURED = "La consulta a ARCA todavía no está habilitada en este servidor.";
 
@@ -97,9 +102,12 @@ export async function consultPadron(input: ConsultInput): Promise<ConsultResult>
   // Un reintento después de una falla va enseguida (salvo un doble toque); una consulta buena se reutiliza un rato.
   const reuse = before.last && (input.force ? ageMin < (pending ? 0.1 : 1) : !pending && ageMin < REUSE_MINUTES);
   if (reuse) return { ok: true, view: before, reused: true };
+  if (input.requestedFrom && (await overSignupLimit(input.requestedFrom, cuit))) {
+    return { ok: false, reason: "LIMITE", message: "Se alcanzó el máximo de consultas a ARCA desde este número por hoy." };
+  }
 
   let row: Omit<PadronCheck, "id" | "checkedAt">;
-  const base = { studyId: input.studyId, cuit, channel: input.channel, requestedById: input.requestedById ?? null };
+  const base = { studyId: input.studyId, cuit, channel: input.channel, requestedById: input.requestedById ?? null, requestedFrom: input.requestedFrom ?? null };
   const empty = { legalName: null, personType: null, category: null, categorySince: null, activity: null, monotributoSince: null };
   {
     try {
@@ -129,6 +137,14 @@ export async function consultPadron(input: ConsultInput): Promise<ConsultResult>
   await prisma.padronCheck.create({ data: row });
   await audit({ studyId: input.studyId, actorId: input.requestedById ?? null, action: "PADRON_CONSULTA", entity: "PadronCheck", entityId: cuit, detail: `${row.status} (${row.source}, ${input.channel})` });
   return { ok: true, view: await getPadronView(input.studyId, cuit), reused: false };
+}
+
+async function overSignupLimit(from: string, cuit: string): Promise<boolean> {
+  const since = new Date(Date.now() - SIGNUP_LIMIT.horas * 3_600_000);
+  const rows = await prisma.padronCheck.findMany({ where: { requestedFrom: from, checkedAt: { gte: since } }, select: { cuit: true } });
+  if (rows.length >= SIGNUP_LIMIT.consultas) return true;
+  const cuits = new Set(rows.map((r) => r.cuit));
+  return !cuits.has(cuit) && cuits.size >= SIGNUP_LIMIT.cuits;
 }
 
 /** Actualizar o reintentar desde la ficha de un contribuyente (web o bot), con la autorización de siempre. */

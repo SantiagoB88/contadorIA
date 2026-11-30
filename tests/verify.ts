@@ -11,7 +11,7 @@ import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpaye
 import { cuitCheckDigit, isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { parseStartDate, setStartDate } from "@/modules/taxpayers/start-date";
 import { ArcaError, setPadronConsultantForTests, setPadronForTests, simulatedPadron } from "@/providers/padron";
-import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
+import { consultPadron, getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron, SIGNUP_LIMIT } from "@/modules/fiscal/padron";
 import { limitDetail, limitHeadline, limitText } from "@/modules/dashboard/limit-text";
 import { billingDetail, billingHeadline, billingSituation } from "@/modules/dashboard/period-text";
 import { getSetup, requestHelp } from "@/modules/profile/setup";
@@ -2430,6 +2430,49 @@ async function main() {
     } finally {
       setPadronConsultantForTests(undefined);
     }
+  });
+  await check("A5. alta: tope de consultas a ARCA por número (los resultados reutilizados no cuentan); pasado el tope el alta sigue sin verificar", async () => {
+    let calls = 0;
+    setPadronConsultantForTests({ source: simulatedPadron.source, consult: async (c: string) => { calls += 1; return simulatedPadron.consult(c); } });
+    try {
+      const W = "+5491155550204";
+      const cuits = ["2735000011", "2735000022", "2735000033", "2735000044", "2735000055", "2735000066"].map(validCuit);
+      for (const c of cuits.slice(0, SIGNUP_LIMIT.cuits)) {
+        const r = await consultPadron({ studyId: admin.studyId, cuit: c, channel: "WHATSAPP", requestedFrom: W });
+        assert.ok(r.ok && !r.reused);
+      }
+      // Un CUIT ya consultado se puede volver a pedir (reintento), pero uno nuevo no: no se llama a ARCA ni se guarda nada.
+      await prisma.padronCheck.updateMany({ where: { requestedFrom: W }, data: { checkedAt: new Date(Date.now() - 2 * 60_000) } });
+      assert.ok((await consultPadron({ studyId: admin.studyId, cuit: cuits[0], channel: "WHATSAPP", requestedFrom: W, force: true })).ok);
+      const before = calls;
+      const blocked = await consultPadron({ studyId: admin.studyId, cuit: cuits[5], channel: "WHATSAPP", requestedFrom: W });
+      assert.ok(!blocked.ok && blocked.reason === "LIMITE");
+      assert.equal(calls, before);
+      assert.equal(await prisma.padronCheck.count({ where: { cuit: cuits[5] } }), 0);
+      // Otro número no está afectado.
+      assert.ok((await consultPadron({ studyId: admin.studyId, cuit: cuits[5], channel: "WHATSAPP", requestedFrom: "+5491155550299" })).ok);
+      // Por el bot: avisa y sigue con el alta.
+      await say(W, "hola, quiero darme de alta");
+      await tap(W, "Empezar");
+      await say(W, "Muchas Consultas");
+      await say(W, "muchas.consultas@ejemplo.com");
+      const r = await say(W, validCuit("2735000077"));
+      assert.match(r.text, /varias consultas a ARCA desde este número[\s\S]*A qué te dedicás/);
+      await tap(W, "Cancelar");
+      // Pasadas 24 horas vuelve a poder consultar.
+      await prisma.padronCheck.updateMany({ where: { requestedFrom: W }, data: { checkedAt: new Date(Date.now() - 25 * 3_600_000) } });
+      assert.ok((await consultPadron({ studyId: admin.studyId, cuit: validCuit("2735000077"), channel: "WHATSAPP", requestedFrom: W })).ok);
+    } finally {
+      setPadronConsultantForTests(undefined);
+    }
+  });
+  await check("R5. el mismo evento de WhatsApp dos veces a la vez: una sola solicitud y las dos respuestas dan el mismo número", async () => {
+    const ref = `WA:prueba-simultanea-${Date.now()}`;
+    const input = { taxpayerId: ana.id, topic: "DOCUMENTACION" as const, subject: "Pido: prueba simultánea", body: "Hola", channel: "WHATSAPP", externalRef: ref };
+    const [a, b] = await Promise.all([createRequest(clienteA, input, [], origin), createRequest(clienteA, input, [], origin)]);
+    assert.ok(a.ok && b.ok, `${a.message} / ${b.message}`);
+    assert.equal(a.requestId, b.requestId);
+    assert.equal(await prisma.serviceRequest.count({ where: { subject: "Pido: prueba simultánea" } }), 1);
   });
 
   console.log(`\n${passed} verificaciones OK`);

@@ -41,8 +41,8 @@
 - [x] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
 - [ ] Probar la activación por correo real en un celular (SMTP y APP_URL en el VPS)
 - [ ] Recategorización: validar con el estudio el período oficial (semestral) y la regla para contribuyentes con menos de 12 meses
-- [ ] ARCA: límite de consultas por número en el alta (hoy se reutiliza 10 minutos por CUIT, sin tope por persona)
-- [ ] Solicitudes por WhatsApp: dos eventos idénticos exactamente a la vez pueden dar un error de clave duplicada en lugar de devolver la misma solicitud (el pedido de ayuda ya lo maneja)
+- [x] ARCA: límite de consultas por número en el alta (5 CUIT distintos y 15 consultas cada 24 h; pasado el tope el alta sigue sin verificar)
+- [x] Solicitudes por WhatsApp: dos eventos idénticos exactamente a la vez devuelven la misma solicitud (también el pago informado)
 - [ ] Revisar `src/app/(app)/loading.tsx` (archivo local sin commitear): con él, la navegación a Movimientos no terminaba en la versión compilada
 - [x] Demo de Vercel: solicitudes, facturas, documentos (datos) y demás creados en la demo viajan en el navegador y se ven en todas las copias
 - [ ] Demo de Vercel: los archivos de documentos quedan en la copia que los recibió (la descarga desde otra copia pide reintentar); para compartirlos hace falta almacenamiento compartido
