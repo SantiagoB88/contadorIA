@@ -51,7 +51,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Se
             <div className="space-y-4">
               <p>Asociá tu CUIT para que el estudio lo valide. Después vas a ver acá tu facturación y tu categoría.</p>
               <Link
-                href="/perfil#asociar"
+                href="/perfil?pestana=cuit#asociar"
                 className="inline-flex rounded-lg bg-brand-600 px-4 py-2.5 font-medium text-white hover:bg-brand-700"
               >
                 Asociar mi CUIT

@@ -45,7 +45,7 @@ test("asociación por CUIT nuevo: acceso inmediato, aviso al estudio, revocació
   // CUIT que el estudio no tiene: el cliente lo ve al instante, sin esperar la aprobación.
   // Cambia de cuenta sin borrar cookies, como una persona (en la demo de Vercel los datos viajan en ellas).
   await switchTo(page, email, "Prueba1234!");
-  await page.goto("/perfil");
+  await page.goto("/perfil?pestana=cuit");
   await page.locator("#as-cuit").fill(cuit);
   await page.locator("#as-name").fill(name);
   await page.locator("#as-activity").fill("Pruebas automáticas");
@@ -119,7 +119,7 @@ test("recuperar la contraseña y editar el perfil", async ({ page }) => {
   await page.getByLabel("Contraseña").fill("Nueva12345!");
   await page.getByRole("button", { name: "Ingresar" }).click();
   await page.waitForURL(/\/dashboard/, { waitUntil: "commit" });
-  await page.goto("/perfil");
+  await page.goto("/perfil?pestana=datos");
   await page.getByLabel("Nombre y apellido").fill(`Nombre Editado ${id}`);
   await page.getByRole("button", { name: "Guardar datos" }).click();
   await expect(page.getByRole("status").filter({ hasText: /guardad|actualizad/i }).first()).toBeVisible();
@@ -176,7 +176,7 @@ test("el estudio blanquea la contraseña de un cliente y el cliente entra con la
   await expect(page.getByRole("alert").filter({ hasText: /./ }).first()).toBeVisible();
   await page.getByLabel("Contraseña").fill(temp);
   await page.getByRole("button", { name: "Ingresar" }).click();
-  await page.waitForURL(/\/perfil\?clave=temporal/, { waitUntil: "commit" });
+  await page.waitForURL(/\/perfil\?.*clave=temporal/, { waitUntil: "commit" });
   await page.getByLabel("Contraseña actual").fill(temp);
   await page.getByLabel("Contraseña nueva", { exact: true }).fill("Elegida2026!");
   await page.getByLabel("Repetí la contraseña nueva").fill("Elegida2026!");
@@ -268,7 +268,7 @@ test("cliente nuevo sin fecha de inicio: la carga en su panel, ve su configuraci
   await register(page, email, "Prueba1234!", `Usuario ${id}`);
   await signInAs(page, email, "Prueba1234!");
   await page.waitForURL(/\/dashboard/, { waitUntil: "commit" });
-  await page.goto("/perfil");
+  await page.goto("/perfil?pestana=cuit");
   // La asociación ya no exige la fecha de inicio.
   await page.locator("#as-cuit").fill(fakeCuit());
   await page.locator("#as-name").fill(name);

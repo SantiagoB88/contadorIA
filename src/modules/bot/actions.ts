@@ -44,7 +44,7 @@ async function confirmBotInviteActionAccion(_prev: SimpleState, formData: FormDa
   const result = await consumeBotInvite(user, String(formData.get("token") ?? ""));
   if (!result.ok) return result;
   revalidatePath("/perfil");
-  redirect("/perfil?whatsapp=vinculado");
+  redirect("/perfil?pestana=whatsapp&whatsapp=vinculado");
 }
 
 // Demo de Vercel: cada acción reconstruye y guarda los datos de la demo en el navegador (ver demo-journal.ts).

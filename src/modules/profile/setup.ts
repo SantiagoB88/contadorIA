@@ -90,7 +90,7 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
               ? ` (vence el ${formatDateTimeAR(dbUser.tempPasswordExpiresAt)})`
               : ""
           }. Entrá a la web y elegí la tuya en Mi perfil.`,
-          href: "/perfil#clave",
+          href: "/perfil?pestana=datos#clave",
         }
       : {
           key: "clave",
@@ -130,7 +130,7 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
           status: "OPCIONAL",
           detail:
             "Vinculalo desde Mi perfil → WhatsApp para consultar por chat.",
-          href: "/perfil#whatsapp",
+          href: "/perfil?pestana=whatsapp",
         },
     taxpayers.length
       ? {
@@ -154,7 +154,7 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
             label: "Acceso a tu CUIT",
             status: "PENDIENTE",
             detail: "Asociá tu CUIT para ver tu información.",
-            href: "/perfil#asociar",
+            href: "/perfil?pestana=cuit#asociar",
           },
   ];
   if (taxpayers.length) {

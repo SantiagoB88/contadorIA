@@ -284,7 +284,7 @@ on(
     }
     if (lines.length === 0)
       lines.push(
-        `Todavía no pediste asociarte a ningún CUIT. Hacelo en la web: ${ctx.origin}/perfil#asociar`,
+        `Todavía no pediste asociarte a ningún CUIT. Hacelo en la web: ${ctx.origin}/perfil?pestana=cuit`,
       );
     ctx.say(`Estado de tu alta:\n${lines.join("\n")}`);
     if (taxpayers.length) return showMenu(ctx);

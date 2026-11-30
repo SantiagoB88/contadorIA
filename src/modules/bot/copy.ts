@@ -38,7 +38,7 @@ Si lo necesitás, pedíselo al estudio.`,
   pendingFix: "Corregir datos",
   pendingAsk: "Consultar al estudio",
   pendingFixText: (origin: string) =>
-    `Los datos de la solicitud no se cambian por acá. Si cargaste algo mal, en la web (Mi perfil) podés enviar una nueva solicitud con los datos correctos: ${origin}/perfil#asociar\nLa anterior la revisa o rechaza el estudio.`,
+    `Los datos de la solicitud no se cambian por acá. Si cargaste algo mal, en la web (Mi perfil) podés enviar una nueva solicitud con los datos correctos: ${origin}/perfil?pestana=cuit\nLa anterior la revisa o rechaza el estudio.`,
 
   // Menú
   menuIntro: (name: string, taxpayer: string | null) =>

@@ -86,7 +86,7 @@ async function loginActionAccion(_prev: LoginState, formData: FormData): Promise
   // Con contraseña temporal, lo primero es elegir una propia.
   // Sin página pedida, el estudio empieza en "Hoy en el estudio" y el cliente en su Inicio.
   const home = user.role === ROLES.ADMIN ? "/admin" : "/dashboard";
-  redirect(user.mustChangePassword ? "/perfil?clave=temporal#clave" : safeNext(String(formData.get("next") ?? ""), home));
+  redirect(user.mustChangePassword ? "/perfil?pestana=datos&clave=temporal#clave" : safeNext(String(formData.get("next") ?? ""), home));
 }
 
 /** Vuelve a la página que pidió el ingreso, solo si es una ruta interna (nunca a otro sitio). */

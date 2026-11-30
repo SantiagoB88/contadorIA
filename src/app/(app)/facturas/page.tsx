@@ -39,7 +39,7 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
           </EmptyState>
         ) : (
           <EmptyState title="Todavía no tenés contribuyentes habilitados">
-            <Link href="/perfil#asociar" className="font-medium text-brand-700 hover:underline">
+            <Link href="/perfil?pestana=cuit#asociar" className="font-medium text-brand-700 hover:underline">
               Asociá tu CUIT
             </Link>{" "}
             para poder facturar.

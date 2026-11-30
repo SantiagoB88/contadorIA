@@ -27,11 +27,32 @@ const REQUEST_BADGE = {
   RECHAZADO: { label: "Rechazada", tone: "danger" },
 } as const;
 
+// Pestañas (solo para clientes): cada una es una dirección propia (?pestana=), así los enlaces de la web, los correos y
+// el bot llevan directo a la parte correcta y funciona sin JavaScript.
+const TABS = [
+  { key: "config", label: "Configuración" },
+  { key: "datos", label: "Mis datos" },
+  { key: "cuit", label: "Mis CUIT" },
+  { key: "whatsapp", label: "WhatsApp" },
+] as const;
+type TabKey = (typeof TABS)[number]["key"];
+
 export default async function PerfilPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireUser();
-  const justLinked = (await searchParams).whatsapp === "vinculado";
+  const sp = await searchParams;
+  const justLinked = sp.whatsapp === "vinculado";
   const whatsapp = await getUserLink(user.id);
   const isClient = user.role === ROLES.CLIENTE;
+  const asked = typeof sp.pestana === "string" ? sp.pestana : "";
+  const tab: TabKey = !isClient
+    ? "datos"
+    : TABS.some((t) => t.key === asked)
+      ? (asked as TabKey)
+      : sp.clave || user.mustChangePassword
+        ? "datos"
+        : justLinked
+          ? "whatsapp"
+          : "config";
 
   const [row, accesses, requests] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
@@ -49,7 +70,28 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
     <div className="space-y-6">
       <PageHeader title="Mi perfil" subtitle={`${user.email} · ${user.studyName}`} />
 
-      {setup && (
+      {isClient && (
+        <nav aria-label="Secciones de Mi perfil" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <ul className="flex min-w-max gap-1 border-b border-slate-200">
+            {TABS.map((t) => (
+              <li key={t.key}>
+                <Link
+                  href={`/perfil?pestana=${t.key}`}
+                  aria-current={tab === t.key ? "page" : undefined}
+                  className={`-mb-px block border-b-2 px-3 py-2 text-sm font-medium ${
+                    tab === t.key ? "border-brand-600 text-navy" : "border-transparent text-slate-600 hover:text-navy"
+                  }`}
+                >
+                  {t.label}
+                  {t.key === "config" && setup?.nextStep && <span className="ml-1 inline-block h-2 w-2 rounded-full bg-accent align-middle" aria-label="(tiene un paso pendiente)" />}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+
+      {setup && tab === "config" && (
         <Card>
           <h2 id="configuracion" className="font-semibold text-navy">
             Tu configuración
@@ -103,7 +145,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
         </Card>
       )}
 
-      {isClient && (
+      {isClient && tab === "cuit" && (
         <Card>
           <h2 className="font-semibold text-navy">Mis contribuyentes</h2>
           {accesses.length === 0 ? (
@@ -153,7 +195,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
         </Card>
       )}
 
-      {isClient && (
+      {isClient && tab === "cuit" && (
         <Card>
           <h2 id="asociar" className="scroll-mt-6 font-semibold text-navy">
             Asociar un CUIT
@@ -166,6 +208,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
         </Card>
       )}
 
+      {tab === "datos" && (
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <h2 className="mb-4 font-semibold text-navy">Datos personales</h2>
@@ -182,8 +225,9 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
           <ChangePasswordForm />
         </Card>
       </div>
+      )}
 
-      {isClient && (
+      {isClient && tab === "whatsapp" && (
         <Card id="whatsapp" className="scroll-mt-6">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h2 className="font-semibold text-navy">WhatsApp</h2>
@@ -214,6 +258,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
         </Card>
       )}
 
+      {tab === "datos" && (
       <Card>
         <h2 className="font-semibold text-navy">Clave fiscal</h2>
         <p className="mt-1 text-sm text-slate-600">
@@ -230,6 +275,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
           )}
         </p>
       </Card>
+      )}
     </div>
   );
 }

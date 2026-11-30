@@ -1,5 +1,14 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Cinco mejoras sin dependencias externas ✅ (30/11/2026, rama `feat/piloto-vps`)
+
+- **WhatsApp:** los mensajes de Meta que fallaron (o quedaron a medias por un reinicio) se reintentan solos cada 2 minutos, dentro del mismo proceso (`src/instrumentation.ts` → `src/modules/bot/retry-loop.ts`), solo los de las últimas 6 horas. Necesita `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` y `APP_URL`.
+- **Bandeja:** búsqueda por número (S-XXXXXX), CUIT con o sin guiones, contribuyente, asunto o quién la creó; páginas de 50.
+- **Documentos:** en la ficha, "Corregir" permite reemplazar el archivo o borrarlo, siempre con motivo; queda en la auditoría con el nombre y la huella del anterior. Los adjuntos de solicitudes no se tocan.
+- **Facturas:** desde $10.000.000 no se puede facturar a consumidor final sin identificar (al guardar y al emitir). Monto en `src/modules/billing/consumer-threshold.ts`, a confirmar con el estudio.
+- **Diseño:** Mi perfil en pestañas (Configuración, Mis datos, Mis CUIT, WhatsApp) con dirección propia; barra inferior fija en el celular (Inicio, Facturas, Solicitudes, Mi perfil; para el estudio: Hoy, Bandeja, Accesos, Mi perfil).
+- Pruebas: `npm run verify` 157/157 (nuevas 14b, R6, D5 y consumidor final) + `tests/arca.ts` 10/10; typecheck OK; `next build` OK; navegador (versión compilada, copia fuera de OneDrive) 28 OK y 1 omitida (Vercel).
+
 ## Tope de consultas a ARCA en el alta y solicitudes simultáneas ✅ (30/11/2026, rama `feat/piloto-vps`)
 
 - Alta por WhatsApp: cada número puede consultar en ARCA hasta 5 CUIT distintos y 15 consultas en 24 horas (`SIGNUP_LIMIT` en `src/modules/fiscal/padron.ts`); los resultados reutilizados no cuentan. Pasado el tope, el bot avisa y el alta sigue sin verificar. Nueva columna `PadronCheck.requestedFrom` (SCHEMA_VERSION `padron-limite-1`; se agrega sola al arrancar, sin borrar datos).

@@ -292,3 +292,59 @@ export function MobileNav({
     </div>
   );
 }
+
+type BottomItem = { href: string; label: string; exact?: boolean; count?: number; also?: string[] };
+
+/** Celular: barra fija abajo con las 4 secciones más usadas (el resto sigue en "Menú"). */
+export function BottomNav({ isAdmin, allowed, counts = {} }: { isAdmin: boolean; allowed?: ModuleKey[]; counts?: NavCounts }) {
+  const pathname = usePathname();
+  const items: BottomItem[] = (
+    isAdmin
+      ? [
+          { href: "/admin", label: "Hoy", exact: true, also: ["/admin/contribuyentes"] },
+          { href: "/admin/solicitudes", label: "Bandeja", count: counts.unassignedRequests },
+          { href: "/admin/accesos", label: "Accesos", count: counts.pendingAccesses },
+          { href: "/perfil", label: "Mi perfil" },
+        ]
+      : [
+          { href: "/dashboard", label: "Inicio", exact: true },
+          { href: "/facturas", label: "Facturas" },
+          { href: "/solicitudes", label: "Solicitudes", count: counts.waitingForClient },
+          { href: "/perfil", label: "Mi perfil" },
+        ]
+  ).filter((item) => {
+    const key = moduleForPath(item.href);
+    return isAdmin || !key || !allowed || allowed.includes(key);
+  });
+  return (
+    <nav
+      aria-label="Accesos rápidos"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden print:hidden"
+    >
+      <ul className="mx-auto flex max-w-lg">
+        {items.map((item) => {
+          const active = isActive(item, pathname);
+          return (
+            <li key={item.href} className="flex-1">
+              <Link
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                aria-label={item.count ? `${item.label}, ${item.count} pendientes` : item.label}
+                className={`relative flex min-h-14 flex-col items-center justify-center px-1 text-xs font-semibold ${
+                  active ? "text-brand-700 shadow-[inset_0_3px_0_var(--color-accent)]" : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {item.label}
+                {!!item.count && (
+                  <span aria-hidden="true" className="tabular absolute right-2 top-1.5 rounded-full bg-accent px-1.5 text-[0.65rem] font-bold leading-4 text-navy">
+                    {item.count}
+                  </span>
+                )}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}

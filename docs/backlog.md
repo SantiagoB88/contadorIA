@@ -12,9 +12,9 @@
 - [ ] Escalas: borrar una versión cargada por error (hoy se corrige editándola)
 - [ ] Generador de volumen (50 clientes, 5.000 movimientos) para probar rendimiento
 - [x] Solicitudes al contador, mensajes, notas internas, documentos
-- [ ] Documentos: borrar o reemplazar un archivo subido por error (hoy se puede dejar de compartir)
+- [x] Documentos: borrar o reemplazar un archivo de la ficha subido por error, con motivo (los adjuntos de solicitudes siguen con "Dejar de compartir")
 - [ ] Análisis antimalware de archivos antes de un piloto con archivos reales
-- [ ] Solicitudes: búsqueda por texto y paginación en la bandeja (hoy muestra hasta 200)
+- [x] Solicitudes: búsqueda (número, CUIT, contribuyente, asunto) y páginas de 50 en la bandeja
 - [x] Bot de WhatsApp integrado: alta, vinculación, consultas, solicitudes, simulador y webhook
 - [x] WhatsApp: botones y listas, factura guiada, pago informado, documentos, derivación al estudio, retomar y opciones vencidas
 - [x] WhatsApp: limpieza de archivos recibidos por el bot (24 horas)
@@ -35,7 +35,7 @@
 - [ ] ARCA: certificado de homologación (WSASS) y autorización a ws_sr_constancia_inscripcion → probar la consulta autenticada (trámite con clave fiscal)
 - [x] ARCA: emisión de factura C con WSFEv1 en homologación (código y pruebas con doble; falta autorizar wsfe en WSASS)
 - [x] ARCA: código QR (RG 4892) en el PDF de facturas autorizadas (30/11/2026)
-- [ ] ARCA: identificar al consumidor final por encima del umbral vigente antes de pedir el CAE
+- [x] ARCA: identificar al consumidor final desde $10.000.000 (constante en src/modules/billing/consumer-threshold.ts; validar la norma con el estudio)
 - [ ] ARCA: concepto (productos/servicios) por factura en lugar de uno por configuración
 - [ ] ARCA: certificado de producción y delegación de cada cliente
 - [x] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
@@ -54,7 +54,7 @@
 - [ ] Piloto: correo real (SMTP) y copia fuera del VPS (Hostinger o bajada periódica)
 - [ ] WhatsApp real en Railway (prueba temporal, base propia de Railway): código listo (railway.json, scripts/railway-start.mjs, docs/railway-bot.md); falta crear el servicio y probar con Meta
 - [ ] Prueba visual intermitente: error de hidratación #418 en Movimientos (probable `<noscript>` dentro del selector de contribuyente)
-- [ ] WhatsApp: reintento automático periódico de eventos fallidos (hoy se reintenta al llegar el siguiente mensaje o desde el simulador)
+- [x] WhatsApp: reintento automático cada 2 minutos de eventos de Meta fallidos de las últimas 6 horas (src/instrumentation.ts)
 - [ ] Migrar a PostgreSQL + Docker Compose + migraciones versionadas, backup y restauración (base **y** carpeta `storage/`)
 - [x] Tests E2E (Playwright) y revisión visual a 390 / 768 / 1440 px
 - [ ] Probar en Safari / iPhone real y en Firefox
@@ -64,7 +64,7 @@
 - [ ] UX parte 2: Inicio del cliente "Para hacer ahora" (respeta el plan)
 - [ ] UX parte 3: patrón de pantalla y contribuyente elegido para toda la web
 - [ ] UX parte 4: pantallas del estudio (Hoy con filtros, ficha con pestañas, Accesos dividido, Bandeja simple)
-- [ ] UX parte 5: Mi perfil en pestañas y barra inferior en celular
+- [x] UX parte 5: Mi perfil en pestañas (?pestana=) y barra inferior de accesos rápidos en celular
 
 ## Deuda técnica conocida
 
