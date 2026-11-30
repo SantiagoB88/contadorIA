@@ -7,6 +7,7 @@ import { ArcaError } from "@/providers/arca/wsaa";
 import { CBTE_FACTURA_C, type CaeRequest, type WsfeMessage } from "@/providers/arca/wsfe";
 import { wsfeFor, type WsfeSetup } from "@/providers/arca/wsfe-setup";
 import { LockBusyError, withArcaLock } from "./arca-lock";
+import { ARCA_DOC_TYPE } from "./arca-qr";
 
 // Emisión de la factura C contra ARCA (WSFEv1). La llama emitInvoice cuando el emisor está habilitado
 // (ARCA_WSFE_ENV + ARCA_WSFE_CUITS); los demás siguen en simulación.
@@ -21,7 +22,6 @@ import { LockBusyError, withArcaLock } from "./arca-lock";
 type FullInvoice = Invoice & { taxpayer: Taxpayer };
 export type ArcaEmitResult = { ok: boolean; message: string; status: string };
 
-const DOC_TYPE: Record<string, number> = { CUIT: 80, DNI: 96, SIN_IDENTIFICAR: 99 };
 // CondicionIVAReceptorId (RG 5616): 1 responsable inscripto · 4 exento · 5 consumidor final · 6 monotributo.
 const VAT_CONDITION: Record<string, number> = { RESPONSABLE_INSCRIPTO: 1, EXENTO: 4, CONSUMIDOR_FINAL: 5, MONOTRIBUTO: 6 };
 
@@ -43,7 +43,7 @@ function caeRequest(inv: FullInvoice, setup: WsfeSetup, number: number): CaeRequ
     cbteType: CBTE_FACTURA_C,
     number,
     concept: setup.concept,
-    docType: DOC_TYPE[inv.recipientDocType ?? "SIN_IDENTIFICAR"] ?? 99,
+    docType: ARCA_DOC_TYPE[inv.recipientDocType ?? "SIN_IDENTIFICAR"] ?? 99,
     docNumber: inv.recipientDocType === "SIN_IDENTIFICAR" ? "0" : (inv.recipientDocNumber ?? "0"),
     date: inv.issueDate,
     totalCents: inv.amountCents,

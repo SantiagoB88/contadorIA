@@ -28,7 +28,7 @@ El bot de WhatsApp corre dentro de esta misma app (`src/modules/bot/`, misma bas
 - **Cómo se prueba:** con una cuenta que maneja varios contribuyentes, cambiar de contribuyente y ver que cada uno muestra solo sus pedidos.
 
 ### 6. Factura C con CAE (WSFEv1, homologación)
-- **Qué cambió:** se conserva el armado de la factura y el alta del receptor. Al empezar, el bot muestra los datos del emisor (incluida la fecha de inicio, que pide si falta). Se mantiene la confirmación antes de emitir. Estados: borrador, simulación, pendiente de verificación, rechazada y autorizada (punto de venta, número, CAE y vencimiento). Si se pierde la respuesta, se consulta a ARCA antes de reemitir. Dos emisiones a la vez se ordenan solas. PDF con el CAE (marcado como homologación) en la web.
+- **Qué cambió:** se conserva el armado de la factura y el alta del receptor. Al empezar, el bot muestra los datos del emisor (incluida la fecha de inicio, que pide si falta). Se mantiene la confirmación antes de emitir. Estados: borrador, simulación, pendiente de verificación, rechazada y autorizada (punto de venta, número, CAE y vencimiento). Si se pierde la respuesta, se consulta a ARCA antes de reemitir. Dos emisiones a la vez se ordenan solas. PDF con el CAE y el código QR de ARCA (marcado como homologación) en la web.
 - **Cómo se prueba:** con `ARCA_WSFE_ENV=HOMOLOGACION`: Facturación → Preparar factura → … → Confirmar y pedir CAE.
 - **Bloqueado:** la misma habilitación de WSASS, autorizando además el servicio `wsfe`.
 
@@ -38,7 +38,7 @@ El bot de WhatsApp corre dentro de esta misma app (`src/modules/bot/`, misma bas
 |---|---|---|
 | `npm run typecheck` | OK | — |
 | `npm run verify` (servicios, bot y web sin navegador) | **151/151 OK** | Datos simulados: padrón simulado y doble de WSFE que imita a ARCA |
-| `tests/arca.ts` (WSAA, padrón y WSFE sin red) | **9/9 OK** | Ejemplos del manual oficial; firma CMS real con openssl |
+| `tests/arca.ts` (WSAA, padrón y WSFE sin red) | **10/10 OK** | Ejemplos del manual oficial; firma CMS real con openssl; contenido del QR de ARCA |
 | `next build` (producción) | OK | — |
 | Pruebas de navegador (`npm run test:e2e`, versión compilada) | **27 OK**, 1 omitida (solo Vercel), 1 intermitente conocida (#418 en Mis ingresos) que pasó al repetir | Copia fuera de OneDrive, Edge, datos simulados; incluye la activación por correo en el navegador |
 | Padrón de homologación (`dummy`) | **OK, ARCA real** | appserver/authserver/dbserver OK |

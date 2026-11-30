@@ -34,7 +34,7 @@
 - [x] Integración con ARCA: cliente WSAA y padrón (ws_sr_constancia_inscripcion, getPersona_v2), ficha compartida y alta por CUIT (docs/arca-integracion.md)
 - [ ] ARCA: certificado de homologación (WSASS) y autorización a ws_sr_constancia_inscripcion → probar la consulta autenticada (trámite con clave fiscal)
 - [x] ARCA: emisión de factura C con WSFEv1 en homologación (código y pruebas con doble; falta autorizar wsfe en WSASS)
-- [ ] ARCA: código QR (RG 4892) en el PDF de facturas autorizadas
+- [x] ARCA: código QR (RG 4892) en el PDF de facturas autorizadas (30/11/2026)
 - [ ] ARCA: identificar al consumidor final por encima del umbral vigente antes de pedir el CAE
 - [ ] ARCA: concepto (productos/servicios) por factura en lugar de uno por configuración
 - [ ] ARCA: certificado de producción y delegación de cada cliente

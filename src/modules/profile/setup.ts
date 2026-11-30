@@ -13,6 +13,8 @@ import { maskPhone } from "@/lib/phone";
 import type { CurrentUser } from "@/lib/auth";
 import { createRequest } from "@/modules/requests/service";
 import { getPadronView, PADRON_STATUS, padronLines } from "@/modules/fiscal/padron";
+import { padronConsultant } from "@/providers/padron";
+import { wsfeFor } from "@/providers/arca/wsfe-setup";
 
 // Estado real de la configuración de un cliente: lo mismo en la web (Mi perfil) y en el bot (Mi cuenta → Mi
 // configuración). Cada paso sale de la base; nada se marca como listo si no lo está. La conexión con ARCA no existe
@@ -173,17 +175,26 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
           },
     );
   }
-  // Verificación de la inscripción (padrón de ARCA). La emisión real todavía no está conectada.
+  // Verificación de la inscripción (padrón de ARCA) y emisión con CAE: cada una se informa según esté configurada.
   const views = await Promise.all(taxpayers.map(async (t) => ({ t, view: await getPadronView(t.studyId, t.cuit) })));
   const checked = views.filter((v) => v.view.last);
   const allVerified = checked.length > 0 && checked.length === views.length && views.every((v) => v.view.last?.status === PADRON_STATUS.VERIFICADO);
+  const withCae = taxpayers.filter((t) => wsfeFor(t.cuit));
+  const caeText = !withCae.length
+    ? "La emisión de facturas con CAE todavía no está habilitada: las facturas son simuladas."
+    : withCae.length === taxpayers.length
+      ? `Las facturas se autorizan con ARCA${withCae.some((t) => wsfeFor(t.cuit)?.client.env !== "PRODUCCION") ? " en homologación (prueba, sin validez fiscal)" : ""}.`
+      : `Facturas con CAE habilitadas para ${withCae.map((t) => t.name).join(", ")}; las demás son simuladas.`;
+  const padronText = checked.length
+    ? views.map((v) => `${v.t.name}: ${padronLines(v.view)[0]}`).join(" ")
+    : padronConsultant()
+      ? "Todavía no consultamos tu CUIT en ARCA. Podés hacerlo desde Categoría y límites."
+      : null;
   items.push({
     key: "arca",
     label: "Conexión con ARCA",
     status: allVerified ? "LISTO" : "NO_DISPONIBLE",
-    detail: checked.length
-      ? `${views.map((v) => `${v.t.name}: ${padronLines(v.view)[0]}`).join(" ")} La emisión de facturas con CAE todavía no está habilitada: las facturas son simuladas. Nunca te vamos a pedir tu clave fiscal.`
-      : ARCA_NOT_AVAILABLE,
+    detail: padronText || withCae.length ? `${padronText ?? ""} ${caeText} Nunca te vamos a pedir tu clave fiscal.`.trim() : ARCA_NOT_AVAILABLE,
   });
   return {
     items,

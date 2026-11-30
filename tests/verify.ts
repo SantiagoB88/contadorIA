@@ -511,6 +511,10 @@ async function main() {
     const bytes = await buildInvoicePdf(inv!);
     assert.equal(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-");
     assert.ok(bytes.length > 1500);
+    // Con CAE (homologación) el PDF lleva el QR de ARCA: muchos más trazos que el de simulación.
+    const withCae = await buildInvoicePdf({ ...inv!, status: "AUTORIZADO", pointOfSale: 3, number: 7, cae: "75123456789012", caeDueDate: "2026-12-10", arcaEnv: "HOMOLOGACION" });
+    assert.equal(Buffer.from(withCae.slice(0, 5)).toString(), "%PDF-");
+    assert.ok(withCae.length > bytes.length + 2000, "el PDF autorizado incluye el QR");
   });
   await check("al revocar el acceso, la factura deja de estar disponible", async () => {
     const access = await prisma.taxpayerAccess.findFirstOrThrow({ where: { userId: clienteA.id, taxpayerId: ana.id } });

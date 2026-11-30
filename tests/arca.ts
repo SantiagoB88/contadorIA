@@ -12,6 +12,7 @@ import { arcaCredentials, missingArcaConfig } from "@/providers/arca/config";
 import { classifyPersona, PADRON_STATUS } from "@/modules/fiscal/padron";
 import { withArcaMonth, parseStartDate } from "@/modules/taxpayers/start-date";
 import { parseCaeResponse } from "@/providers/arca/wsfe";
+import { arcaQrData, arcaQrUrl, qrMatrix } from "@/modules/billing/arca-qr";
 
 let passed = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -165,6 +166,43 @@ async function main() {
       wrap("<FeCabResp><Resultado>R</Resultado></FeCabResp><FeDetResp><FECAEDetResponse><Resultado>R</Resultado><Observaciones><Obs><Code>10015</Code><Msg>Documento invalido</Msg></Obs></Observaciones></FECAEDetResponse></FeDetResp><Errors><Err><Code>10016</Code><Msg>Numero fuera de orden</Msg></Err></Errors>"),
     );
     assert.ok(bad.result !== "A" && bad.errors[0].code === "10016" && bad.observations[0].code === "10015");
+  });
+
+  await check("QR de ARCA (RG 4892): JSON versión 1 en base64, importe con centavos, receptor solo si está identificado", () => {
+    const base = {
+      issueDate: "2026-11-30",
+      pointOfSale: 3,
+      number: 7,
+      amountCents: 1234505n,
+      recipientDocType: "DNI",
+      recipientDocNumber: "30.123.456",
+      cae: "75123456789012",
+      taxpayer: { cuit: "20111111112" },
+    };
+    const url = arcaQrUrl(base)!;
+    assert.ok(url.startsWith("https://www.afip.gob.ar/fe/qr/?p="));
+    const json = JSON.parse(Buffer.from(url.split("?p=")[1], "base64").toString("utf8"));
+    assert.deepEqual(json, {
+      ver: 1,
+      fecha: "2026-11-30",
+      cuit: 20111111112,
+      ptoVta: 3,
+      tipoCmp: 11,
+      nroCmp: 7,
+      importe: 12345.05,
+      moneda: "PES",
+      ctz: 1,
+      tipoDocRec: 96,
+      nroDocRec: 30123456,
+      tipoCodAut: "E",
+      codAut: 75123456789012,
+    });
+    const anon = arcaQrData({ ...base, recipientDocType: "SIN_IDENTIFICAR", recipientDocNumber: null })!;
+    assert.ok(!("tipoDocRec" in anon) && !("nroDocRec" in anon));
+    assert.equal(arcaQrData({ ...base, cae: null }), null, "sin CAE no hay QR");
+    assert.equal(arcaQrData({ ...base, number: null }), null, "sin número no hay QR");
+    const m = qrMatrix(url);
+    assert.ok(m.length >= 21 && m.every((row) => row.length === m.length));
   });
 
   console.log(`\n${passed} verificaciones de ARCA OK`);

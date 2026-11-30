@@ -215,10 +215,19 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
       )}
 
       <Card>
-        <h2 className="font-semibold text-navy">Vinculación fiscal</h2>
+        <h2 className="font-semibold text-navy">Clave fiscal</h2>
         <p className="mt-1 text-sm text-slate-600">
-          <Badge tone="neutral">No conectada</Badge> En esta versión no hay conexión con ARCA y no se guarda ninguna clave
-          fiscal. Los datos los carga el estudio.
+          ContadorIA no te pide ni guarda tu clave fiscal: las consultas a ARCA se hacen con un certificado del sistema, sin tu clave.
+          {isClient && (
+            <>
+              {" "}
+              Tu situación en ARCA la ves en{" "}
+              <Link href="/dashboard/categoria" className="font-medium text-brand-700 hover:underline">
+                Categoría y límites
+              </Link>
+              .
+            </>
+          )}
         </p>
       </Card>
     </div>

@@ -9,8 +9,8 @@ Detalle, configuración del VPS y guion de demo: `docs/entrega-feedback-testing.
 - **4. Documentos:** cuatro opciones, pedido en un toque con número, Otro documento con descripción, sin duplicados, reintento del PDF desde la solicitud.
 - **5. Mi estudio:** Nueva consulta y Ver mis solicitudes (por contribuyente).
 - **6. Factura C con WSFEv1:** CAE en homologación, estados nuevos, verificación de respuestas perdidas, bloqueo por emisor y punto de venta, PDF con CAE. Probado contra ARCA: `FEDummy` OK y error 600 con token falso.
-- **Pruebas:** typecheck OK; `npm run verify` 151/151 + `tests/arca.ts` 9/9; `next build` OK. Navegador (versión compilada, copia fuera de OneDrive): 27 OK, 1 omitida (Vercel) y 1 intermitente ya conocida (hidratación #418 en Mis ingresos, celular), que pasó al repetirla. En modo desarrollo fallan pruebas sueltas por "Unexpected end of JSON input" de Next.
-- **Pendiente externo:** certificado WSASS (padrón y `wsfe`), correo real en un celular, WhatsApp real en el VPS. QR de ARCA en el PDF.
+- **Pruebas:** typecheck OK; `npm run verify` 151/151 + `tests/arca.ts` 10/10; `next build` OK. Navegador (versión compilada, copia fuera de OneDrive): 27 OK, 1 omitida (Vercel) y 1 intermitente ya conocida (hidratación #418 en Mis ingresos, celular), que pasó al repetirla. En modo desarrollo fallan pruebas sueltas por "Unexpected end of JSON input" de Next.
+- **Pendiente externo:** certificado WSASS (padrón y `wsfe`), correo real en un celular, WhatsApp real en el VPS. El QR de ARCA ya va en el PDF de facturas autorizadas (probado con datos simulados; falta escanearlo con un CAE real de homologación).
 
 ## Feedback de testing, entrega 1: consulta a ARCA al ingresar el CUIT 🟡 (30/11/2026, rama `feat/piloto-vps`)
 
@@ -239,7 +239,7 @@ Pedido: feedback de transcripciones de WhatsApp (Rodrigo y tester). Detalle de c
   - revocar accesos con motivo;
   - suspender y reactivar usuarios (al suspender se cierran sus sesiones).
   Todo queda en la auditoría.
-- **Mi perfil**: datos personales, cambio de contraseña, contribuyentes habilitados, estado de solicitudes y estado de vinculación fiscal ("No conectada").
+- **Mi perfil**: datos personales, cambio de contraseña, contribuyentes habilitados, estado de solicitudes y aviso de que no se pide ni guarda la clave fiscal, con enlace a Categoría y límites (la situación en ARCA).
 - **Actualización de bases existentes**: `prisma/upgrade.ts` corre en `npm run dev` y deja a los usuarios previos como verificados. También convierte los accesos pendientes en solicitudes y corrige los CUIT de demo para que tengan dígito válido. Se aplica una sola vez.
 
 ## Entrega 3 — Facturador en modo demo ✅

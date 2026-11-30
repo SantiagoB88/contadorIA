@@ -4,6 +4,7 @@ import { formatCuit } from "@/lib/cuit";
 import { formatDateAR, formatDateTimeAR } from "@/lib/dates";
 import { formatARS, formatQuantity } from "@/lib/money";
 import { formatInvoiceNumber } from "./service";
+import { arcaQrUrl, qrMatrix } from "./arca-qr";
 
 type PdfInvoice = {
   invoiceType: string | null;
@@ -60,14 +61,15 @@ function textRight(page: PDFPage, text: string, xRight: number, y: number, font:
   page.drawText(t, { x: xRight - font.widthOfTextAtSize(t, size), y, size, font, color });
 }
 
-/** PDF de demostración: marca de agua, sin CAE ni QR. No imita un comprobante oficial. */
+/** PDF de la factura. Simulación: marca de agua, sin CAE ni QR. Autorizada: CAE y QR de ARCA (en homologación, marcada). */
 export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> {
   const authorized = invoice.status === "AUTORIZADO" && !!invoice.cae;
   const production = authorized && invoice.arcaEnv === "PRODUCCION";
   const mark = production ? null : authorized ? "HOMOLOGACION - SIN VALIDEZ FISCAL" : WATERMARK;
   const doc = await PDFDocument.create();
-  doc.setTitle(`Factura de demostración ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)}`);
-  doc.setProducer("ContadorIA (modo DEMO)");
+  const numberText = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
+  doc.setTitle(production ? `Factura ${numberText}` : authorized ? `Factura de homologación ${numberText}` : `Factura de demostración ${numberText}`);
+  doc.setProducer(production ? "ContadorIA" : authorized ? "ContadorIA (homologación de ARCA)" : "ContadorIA (modo DEMO)");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
 
@@ -195,6 +197,33 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
     y -= 26;
     page.drawText(safe(`CAE: ${invoice.cae}`), { x: margin, y, size: 11, font: bold, color: DARK });
     page.drawText(safe(`Vencimiento del CAE: ${invoice.caeDueDate ? formatDateAR(invoice.caeDueDate) : "-"}`), { x: col2, y, size: 11, font: regular, color: DARK });
+
+    // Código QR de ARCA (RG 4892): al escanearlo abre la consulta del comprobante en ARCA.
+    const qrUrl = arcaQrUrl(invoice);
+    if (qrUrl) {
+      const box = 96;
+      if (y - box - 24 < 100) {
+        page = newPage();
+        y = height - 70;
+      }
+      const matrix = qrMatrix(qrUrl);
+      const quiet = 4; // margen blanco que exige el estándar QR
+      const cell = box / (matrix.length + quiet * 2);
+      const x0 = margin;
+      const top = y - 16;
+      page.drawRectangle({ x: x0, y: top - box, width: box, height: box, color: rgb(1, 1, 1) });
+      matrix.forEach((row, r) =>
+        row.forEach((dark, c) => {
+          if (dark) page.drawRectangle({ x: x0 + (c + quiet) * cell, y: top - (r + quiet + 1) * cell, width: cell, height: cell, color: rgb(0, 0, 0) });
+        }),
+      );
+      const tx = x0 + box + 14;
+      page.drawText(safe("Comprobante autorizado"), { x: tx, y: top - 30, size: 11, font: bold, color: DARK });
+      page.drawText(safe("Escaneá el código para consultarlo en ARCA."), { x: tx, y: top - 45, size: 9, font: regular, color: GRAY });
+      if (!production)
+        page.drawText(safe("Homologación: ARCA no lo va a encontrar como comprobante real."), { x: tx, y: top - 59, size: 9, font: regular, color: RED });
+      y = top - box - 8;
+    }
   }
 
   // Pie en todas las páginas
@@ -202,7 +231,7 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
     const lines = authorized
       ? [
           production ? "Comprobante autorizado por ARCA (WSFEv1)." : "Autorizado en HOMOLOGACIÓN (ambiente de prueba de ARCA): no tiene validez fiscal.",
-          "Pendiente: el código QR de ARCA (RG 4892) todavía no se incluye en este PDF.",
+          production ? "" : "No sirve como comprobante para el receptor.",
         ]
       : [
       "Este documento fue generado por ContadorIA en modo DEMO. No fue informado a ARCA, no tiene CAE ni código QR",
