@@ -299,7 +299,6 @@ model Invoice {
   items                 InvoiceItem[]
   attempts              InvoiceAttempt[]
 
-  @@unique([taxpayerId, arcaEnv, pointOfSale, invoiceType, number])
   @@index([taxpayerId, issueDate])
   @@index([taxpayerId, source, status])
 }
