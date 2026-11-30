@@ -19,3 +19,4 @@ rmSync(storageDir, { recursive: true, force: true });
 run("npx prisma db push --skip-generate");
 run("npx tsx prisma/seed.ts");
 run("npx tsx tests/verify.ts");
+run("npx tsx tests/arca.ts");

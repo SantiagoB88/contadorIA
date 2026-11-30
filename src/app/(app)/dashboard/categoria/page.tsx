@@ -10,6 +10,8 @@ import { TaxpayerPicker } from "@/components/dashboard/TaxpayerPicker";
 import { MarginCard, formatPercent } from "@/components/dashboard/DashboardCards";
 import { ScaleStatusBadge, validityText } from "@/components/fiscal/FiscalViews";
 import { Badge, Card, EmptyState, Notice, PageHeader } from "@/components/ui";
+import { PadronCard } from "@/components/fiscal/PadronCard";
+import { getPadronView } from "@/modules/fiscal/padron";
 
 export const metadata = { title: "Categoría y límites · ContadorIA" };
 
@@ -54,7 +56,7 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
 
   const cutDate = resolveCutDate(first(sp.mes));
   const { year, month } = parseYmd(cutDate);
-  const data = await getDashboardData(taxpayer, cutDate);
+  const [data, padron] = await Promise.all([getDashboardData(taxpayer, cutDate), getPadronView(taxpayer.studyId, taxpayer.cuit)]);
   const rolling = data.periods.find((p) => p.key === "movil12")!;
   const { category, margin } = data;
   const suggestion = category.suggestion;
@@ -74,6 +76,7 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-2">
+          <PadronCard view={padron} taxpayerId={taxpayer.id} />
           <Card>
             <h2 className="font-semibold text-navy">Categoría registrada</h2>
             <p className="tabular mt-2 text-3xl font-semibold text-navy">{category.code ?? "Sin categoría"}</p>

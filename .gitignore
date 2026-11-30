@@ -27,3 +27,10 @@ demo-storage/
 # Repositorios externos de referencia (no se suben)
 externo/
 data/
+
+# Certificados y claves de ARCA: nunca en el repositorio (van en el servidor, por ejemplo /etc/contadoria/arca/)
+*.key
+*.csr
+*.pfx
+*.p12
+arca-secretos/

@@ -19,6 +19,8 @@ import { listRequestsForUser } from "@/modules/requests/service";
 import { DocumentUploadForm, DocumentVisibilityButton } from "@/components/requests/RequestForms";
 import { RequestList, docCategoryLabel } from "@/components/requests/RequestViews";
 import { DOC_CATEGORY_LABEL } from "@/lib/constants";
+import { PadronCard } from "@/components/fiscal/PadronCard";
+import { arcaStartMonth, getPadronView } from "@/modules/fiscal/padron";
 
 export const metadata = { title: "Administrar contribuyente · ContadorIA" };
 
@@ -39,7 +41,7 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
   if (!taxpayer) notFound();
 
   const today = todayAR();
-  const [invoices, scale, history, debt, documents, requests] = await Promise.all([
+  const [invoices, scale, history, debt, documents, requests, padron] = await Promise.all([
     prisma.invoice.findMany({
       where: { taxpayerId: taxpayer.id, environment: APP_MODE },
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
@@ -50,7 +52,9 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
     getDebtSummary(taxpayer.id, today),
     listDocuments(admin, { taxpayerId: taxpayer.id }),
     listRequestsForUser(admin, { taxpayerId: taxpayer.id, view: "todas" }, 8),
+    getPadronView(admin.studyId, taxpayer.cuit),
   ]);
+  const arcaMonth = arcaStartMonth(padron);
 
   return (
     <div className="space-y-6">
@@ -71,12 +75,15 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
         </Link>
       </PageHeader>
 
+      <PadronCard view={padron} taxpayerId={taxpayer.id} staff />
+
       <Card>
         <h2 className="font-semibold text-navy">Inicio de actividad</h2>
         <p className="mt-1 mb-4 text-sm text-slate-600">
           {taxpayer.startDate
             ? "Cargada. Si no coincide con la constancia de ARCA, corregila acá (queda en la auditoría)."
-            : "Sin informar: el alta no la pide. Hace falta para emitir y para saber si hay 12 meses de historial."}
+            : "Sin informar. Hace falta para emitir y para saber si hay 12 meses de historial."}
+          {arcaMonth ? ` ARCA informa inicio en ${arcaMonth.slice(5)}/${arcaMonth.slice(0, 4)} (sin el día).` : ""}
         </p>
         <StartDateForm taxpayerId={taxpayer.id} current={taxpayer.startDate} compact from="admin" />
       </Card>

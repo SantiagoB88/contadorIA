@@ -103,3 +103,20 @@
 | Confirmar la cuenta | Primero WhatsApp: al ingresar sin cuenta confirmada, la web da un código de 6 dígitos (el mismo `LinkCode` de la vinculación, 10 minutos, un solo uso) para mandarlo al asistente. Al vincular el número, la cuenta queda confirmada. Después, un aviso pide confirmar el correo, con botón para reenviarlo. | Es lo más rápido y prueba que el número es de la persona. El correo sigue siendo un segundo paso que no bloquea. El código solo se muestra después de validar la contraseña. |
 | Ingreso con CUIT o DNI | El campo acepta correo, CUIT (11 dígitos) o DNI (7 u 8). Por CUIT o DNI solo cuentan los clientes con acceso **aprobado** a ese CUIT (el DNI se busca dentro del CUIT, dígitos 3 a 10). Si hay varias cuentas, entra la única cuya contraseña coincide. El mensaje de error es el mismo exista o no la cuenta. | Un pedido sin aprobar no alcanza: cualquiera puede declarar un CUIT. No se guarda el DNI aparte. Los administradores ingresan con correo. |
 | Planes de suscripción | Tabla `Plan` por estudio con la lista de módulos (`MOVIMIENTOS`, `CATEGORIA`, `DEUDAS`, `FACTURACION`, `DOCUMENTOS`, `SOLICITUDES`, `WHATSAPP`) y `User.planId`. Un cliente sin plan usa el plan por defecto; si no hay ninguno, ve todo. El estudio ve todo siempre. | Se controla en el servidor: las pantallas mandan a "Mi plan", las acciones devuelven error, y el bot oculta las opciones o avisa que el asistente no está incluido. Sin cobros (fuera de alcance). No se puede borrar un plan con clientes asignados. |
+
+## ARCA: padrón (30/11/2026)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Cliente de ARCA | Propio, sin dependencias: SOAP a mano, lector de XML mínimo (`src/providers/arca/xml.ts`) y firma CMS con `openssl` | Los servicios son pocos y chicos; openssl ya está en el VPS y en Git para Windows. La clave privada no la lee la app (solo su ruta). |
+| Ticket del WSAA | Archivo con permisos 600 en `ARCA_TA_DIR`, reutilizado hasta 10 min antes de vencer; pedidos simultáneos comparten uno | ARCA rechaza otro ticket mientras haya uno válido (`coe.alreadyAuthenticated`). No va a la base para que no termine en copias de seguridad. |
+| Ambientes | Variables separadas `ARCA_HOMO_*` y `ARCA_PROD_*`; `ARCA_PADRON_ENV` elige | Pedido del usuario: homologación y producción nunca se mezclan. |
+| URL del padrón | `awshomo.afip.gov.ar` / `aws.afip.gov.ar` por defecto (configurables) | El manual V4.1 indica `arca.gob.ar`, pero ese nombre no existía en DNS el 30/11/2026. |
+| Ficha compartida | Tabla `PadronCheck` por (estudio, CUIT), con historial | Sirve antes de que exista el contribuyente (alta) y conserva el último dato verificado si ARCA falla. |
+| Cuatro resultados | VERIFICADO, SIN_MONOTRIBUTO (también CUIT inexistente o régimen general), INCOMPLETO (monotributo sin categoría, constancia bloqueada), PENDIENTE (falla técnica o de configuración) | Pedido del usuario. "Pendiente" nunca borra el último dato confirmado. |
+| Sin ARCA configurado | No se consulta ni se guarda nada; el alta sigue como antes | No frenar el alta con "Reintentar" cuando no hay nada que reintentar. |
+| CUIT de otro cliente en el alta | Se consulta (queda en la ficha) pero no se muestra nada de ARCA ni de la ficha | Consultar un CUIT no prueba titularidad; el acceso lo sigue aprobando el estudio. |
+| Reutilizar consultas | Una consulta buena sirve 10 minutos; "Actualizar" vuelve a consultar pasado 1 minuto; un reintento después de una falla, a los 6 segundos | Evita consultas repetidas por doble toque o reintentos de WhatsApp. |
+| Categoría de ARCA | Se muestra como "verificada en ARCA" junto a la registrada; no cambia `CategoryHistory` | Regla del proyecto: la categoría registrada solo la cambia el estudio. |
+| Inicio de actividad | Se pide en el alta (se puede dejar para después); si ARCA da año y mes, solo el día; nunca se supone el día 1 | Pedido del usuario. ARCA informa períodos AAAAMM. |
+| Padrón simulado | `ARCA_PADRON_ENV=SIMULADO` solo con `APP_MODE=DEMO`; textos marcados "DEMO: padrón simulado, no es ARCA" | Probar los recorridos sin certificado sin presentar datos inventados como de ARCA. |

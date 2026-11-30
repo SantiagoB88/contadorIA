@@ -5,7 +5,9 @@ import { addDaysYmd, formatDateAR, todayAR } from "@/lib/dates";
 import { cuitProblem, formatCuit, isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { lookupCuit } from "@/providers/padron";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
-import { setStartDate } from "@/modules/taxpayers/start-date";
+import { setStartDate, withArcaMonth } from "@/modules/taxpayers/start-date";
+import { arcaStartMonth, getPadronView } from "@/modules/fiscal/padron";
+import { monthName } from "./copy";
 import {
   deleteDraft,
   emitInvoice,
@@ -579,8 +581,11 @@ on("f.emitir", async (ctx) => {
   const tp = await getAuthorizedTaxpayer(ctx.user, d.taxpayerId);
   if (tp && !tp.startDate) {
     d.lastPrompt = "f.resumen";
+    const month = arcaStartMonth(await getPadronView(tp.studyId, tp.cuit));
     ctx.buttons(
-      `${START_DATE_MISSING_TO_EMIT}\n\nEscribí la fecha de inicio de actividad de ${tp.name} como figura en la constancia de inscripción de ARCA (por ejemplo 15/03/2022).`,
+      month
+        ? `${START_DATE_MISSING_TO_EMIT}\n\nARCA informa que ${tp.name} empezó en ${monthName(month)}, pero no dice el día. Escribí el día (1 a 31) tal como figura en la constancia de inscripción, o la fecha completa.`
+        : `${START_DATE_MISSING_TO_EMIT}\n\nEscribí la fecha de inicio de actividad de ${tp.name} como figura en la constancia de inscripción de ARCA (por ejemplo 15/03/2022).`,
       [
         { title: "Guardar borrador", a: "f.guardarb" },
         { title: "Ver resumen", a: "f.resumen" },
@@ -617,7 +622,9 @@ on("f.emitir", async (ctx) => {
 textSteps["f.inicio"] = async (ctx, text) => {
   const d = inv(ctx);
   if (!inFlow(ctx) || !d.draftId) return showMenu(ctx);
-  const result = await setStartDate(ctx.user, d.taxpayerId, text);
+  const tp = await getAuthorizedTaxpayer(ctx.user, d.taxpayerId);
+  const month = tp ? arcaStartMonth(await getPadronView(tp.studyId, tp.cuit)) : null;
+  const result = await setStartDate(ctx.user, d.taxpayerId, withArcaMonth(text, month));
   if (!result.ok) {
     ctx.say(`${Object.values(result.fieldErrors ?? {})[0] ?? result.message} Escribila de nuevo (dd/mm/aaaa).`);
     ctx.expect("f.inicio");

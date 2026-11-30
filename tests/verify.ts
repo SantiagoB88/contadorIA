@@ -10,7 +10,8 @@ import { alertLevel, getDashboardData, periodRanges } from "@/modules/dashboard/
 import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { cuitCheckDigit, isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { parseStartDate, setStartDate } from "@/modules/taxpayers/start-date";
-import { setPadronForTests } from "@/providers/padron";
+import { ArcaError, setPadronConsultantForTests, setPadronForTests, simulatedPadron } from "@/providers/padron";
+import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 import { limitDetail, limitHeadline, limitText } from "@/modules/dashboard/limit-text";
 import { getSetup, requestHelp } from "@/modules/profile/setup";
 import { passwordProblem } from "@/lib/crypto";
@@ -1429,10 +1430,12 @@ async function main() {
     assert.match((await say(LUCIA, "20-12345678-0")).text, /no es válido: el último número .* tendría que ser 6/);
     assert.match((await say(LUCIA, "12-12345678-0")).text, /tiene que empezar con 20, 23, 24, 27, 30, 33, 34/);
     assert.match((await say(LUCIA, "27-28456123-1")).text, /A qué te dedicás/);
-    // Ya no se pregunta desde cuándo factura: después de la actividad viene el resumen.
-    const summary = await say(LUCIA, "Clases de inglés");
-    assert.match(summary.text, /Revisá tus datos[\s\S]*27-28456123-1[\s\S]*Clases de inglés/);
-    assert.ok(!/Facturás desde|desde cuándo/i.test(summary.text), summary.text);
+    // Después de la actividad se pide la fecha de inicio completa (sin ARCA configurado no hay mes informado); se
+    // puede dejar para después.
+    assert.match((await say(LUCIA, "Clases de inglés")).text, /fecha de inicio de actividad\? Está en tu constancia[\s\S]*\[La cargo después\]/);
+    const summary = await tap(LUCIA, "La cargo después");
+    assert.match(summary.text, /Revisá tus datos[\s\S]*27-28456123-1[\s\S]*Clases de inglés[\s\S]*Inicio de actividad: la cargás después/);
+    assert.equal(await prisma.padronCheck.count({ where: { cuit: "27284561231" } }), 0); // sin ARCA no se registra una consulta
     // Un "sí" escrito no crea nada.
     assert.match((await say(LUCIA, "sí")).text, /No tomo un "sí" escrito/);
     assert.equal(await prisma.user.count(), users);
@@ -1495,7 +1498,7 @@ async function main() {
     await say(TERCERO, "elena.copia@ejemplo.com");
     await say(TERCERO, elena.cuit);
     await say(TERCERO, "Traducciones");
-    await say(TERCERO, "02/2022");
+    await say(TERCERO, "15/02/2022");
     const done = await tap(TERCERO, "Crear mi cuenta");
     assert.match(done.text, /ya está registrado en el estudio: por seguridad, el acceso lo confirma el estudio/);
     assert.ok(!done.text.includes("Elena Paz"));
@@ -1518,7 +1521,7 @@ async function main() {
     await say(OTRO, "cliente.a@contadorsmart.local");
     await say(OTRO, "27-33445599-3");
     await say(OTRO, "Diseño");
-    await say(OTRO, "01/2024");
+    await say(OTRO, "10/01/2024");
     const r = await tap(OTRO, "Crear mi cuenta");
     assert.match(r.text, /No pudimos crear la cuenta con ese correo/);
     assert.ok(!r.text.includes("Ana Gómez"));
@@ -1570,12 +1573,14 @@ async function main() {
     state.step = "g.desde";
     state.data.lastPrompt = "g.desde";
     await prisma.botConversation.update({ where: { id: row.id }, data: { state: JSON.stringify(state) } });
-    const summary = await say(OLD, "03/2022");
-    assert.match(summary.text, /Revisá tus datos[\s\S]*Facturás desde: marzo 2022/);
+    // Ya no se supone el día 1: con mes y año se pide la fecha completa.
+    assert.match((await say(OLD, "03/2022")).text, /fecha de inicio de actividad/);
+    const summary = await say(OLD, "15/03/2022");
+    assert.match(summary.text, /Revisá tus datos[\s\S]*Inicio de actividad: 15\/03\/2022/);
     await tap(OLD, "Crear mi cuenta");
     const user = await prisma.user.findUniqueOrThrow({ where: { email: "marta.vieja@ejemplo.com" } });
     const req = await prisma.accessRequest.findFirstOrThrow({ where: { userId: user.id } });
-    assert.equal(req.declaredStartDate, "2022-03-01");
+    assert.equal(req.declaredStartDate, "2022-03-15");
     // Otra conversación vieja en el mismo paso, con una respuesta que no es fecha: sigue igual al resumen.
     const OLD2 = "+5491155550191";
     await say(OLD2, "hola, quiero darme de alta");
@@ -1588,9 +1593,9 @@ async function main() {
     const state2 = JSON.parse(row2.state);
     state2.step = "g.desde";
     await prisma.botConversation.update({ where: { id: row2.id }, data: { state: JSON.stringify(state2) } });
-    const s2 = await say(OLD2, "no me acuerdo");
-    assert.match(s2.text, /Ya no hace falta la fecha de inicio[\s\S]*Revisá tus datos/);
-    assert.ok(!/Facturás desde/.test(s2.text));
+    assert.match((await say(OLD2, "no me acuerdo")).text, /fecha de inicio de actividad/);
+    const s2 = await tap(OLD2, "La cargo después");
+    assert.match(s2.text, /Revisá tus datos[\s\S]*la cargás después/);
   });
 
   await check("M2. asociación web sin fecha de inicio: se acepta; una fecha futura se rechaza", async () => {
@@ -1682,7 +1687,7 @@ async function main() {
     assert.match(first.text, /CUIT del receptor/);
     assert.match((await say(ANA_WA, "20-12345678-0")).text, /no es válido/);
     const manual = await say(ANA_WA, cuit);
-    assert.match(manual.text, /No pude consultar la razón social: la consulta al padrón de ARCA todavía no está conectada/);
+    assert.match(manual.text, /No pude consultar la razón social: la consulta al padrón de ARCA no está configurada en este servidor/);
     assert.match(manual.text, /no confirma que esté inscripto/);
     const cond = await say(ANA_WA, "Inmobiliaria Real SA");
     assert.match(cond.text, /condición frente al IVA de Inmobiliaria Real SA/);
@@ -2034,6 +2039,110 @@ async function main() {
     await prisma.plan.deleteMany({ where: { studyId: admin.studyId, name: { in: ["Sin factura", "Defecto prueba"] } } });
     await prisma.plan.updateMany({ where: { studyId: admin.studyId, name: "Completo" }, data: { isDefault: true } });
     assert.equal((await getUserModules(clienteA)).modules.length, 7);
+  });
+
+  console.log("ARCA: consulta al padrón en el alta y ficha compartida (padrón simulado: no habla con ARCA)");
+  const PAULA_WA = "+5491155550201";
+  const paulaCuit = validCuit("2735123456"); // dígitos 3 y 4 = "35": el simulador lo da como monotributista verificado
+  await check("A1. alta con CUIT verificado: misma categoría y fecha en el bot y en la ficha; se pide solo el día de inicio y queda guardado", async () => {
+    setPadronConsultantForTests(simulatedPadron);
+    try {
+      await say(PAULA_WA, "hola, quiero darme de alta");
+      await tap(PAULA_WA, "Empezar");
+      await say(PAULA_WA, "Paula Verificada");
+      await say(PAULA_WA, "paula.arca@ejemplo.com");
+      const r = await say(PAULA_WA, paulaCuit);
+      assert.match(r.text, /Consulté tu CUIT[\s\S]*Inscripción y categoría verificadas: Monotributo, categoría [A-D][\s\S]*DEMO: padrón simulado[\s\S]*A qué te dedicás/);
+      const ask = await say(PAULA_WA, "Diseño");
+      assert.match(ask.text, /ARCA informa que empezaste tu actividad en abril 2023, pero no dice el día/);
+      assert.match((await say(PAULA_WA, "31")).text, /Ese día no existe en abril 2023/);
+      assert.match((await say(PAULA_WA, "7")).text, /Inicio de actividad: 07\/04\/2023/);
+      const done = await tap(PAULA_WA, "Crear mi cuenta");
+      assert.match(done.text, /Tu situación en ARCA:\nInscripción y categoría verificadas/);
+      const tp = await prisma.taxpayer.findFirstOrThrow({ where: { cuit: paulaCuit, studyId: admin.studyId } });
+      assert.equal(tp.startDate, "2023-04-07");
+      assert.equal(tp.categoryCode, null); // la categoría registrada la sigue cargando el estudio
+      const view = await getPadronView(admin.studyId, paulaCuit);
+      assert.equal(view.last!.status, PADRON_STATUS.VERIFICADO);
+      assert.equal(view.last!.source, "SIMULADO");
+      // Lo que ve la ficha de la web (padronLines) aparece igual en el bot: misma fila, misma categoría y fecha.
+      await say(PAULA_WA, "menu");
+      const cat = await tap(PAULA_WA, "Categoría y límites");
+      for (const line of padronLines(view)) assert.ok(cat.text.includes(`ARCA · ${line}`), `${line}\n---\n${cat.text}`);
+      assert.equal(await prisma.padronCheck.count({ where: { cuit: paulaCuit } }), 1); // la consulta del alta se reutilizó
+    } finally {
+      setPadronConsultantForTests(undefined);
+    }
+  });
+  await check("A2. si ARCA se cae: 'Verificación pendiente', se conserva el último dato verificado y se reintenta (bot y web)", async () => {
+    const tp = await prisma.taxpayer.findFirstOrThrow({ where: { cuit: paulaCuit, studyId: admin.studyId } });
+    const paula = await asCurrentUser("paula.arca@ejemplo.com");
+    // La consulta del alta es de hace instantes: se la "envejece" para que "Actualizar" vuelva a consultar.
+    await prisma.padronCheck.updateMany({ where: { cuit: paulaCuit }, data: { checkedAt: new Date(Date.now() - 5 * 60_000) } });
+    const verifiedBefore = (await getPadronView(admin.studyId, paulaCuit)).verified!;
+    setPadronConsultantForTests({ source: "ARCA_HOMOLOGACION", consult: async () => { throw new ArcaError("ARCA no respondió.", "TECNICO", "red"); } });
+    try {
+      await say(PAULA_WA, "menu");
+      await tap(PAULA_WA, "Categoría y límites");
+      const failed = await tap(PAULA_WA, "Actualizar desde ARCA");
+      assert.match(failed.text, /Verificación pendiente: no pudimos consultar ARCA[\s\S]*Último dato verificado: Monotributo, categoría/);
+      assert.ok(!/Motivo:/.test(failed.text)); // el detalle técnico lo ve solo el estudio
+      const view = await getPadronView(admin.studyId, paulaCuit);
+      assert.equal(view.last!.status, PADRON_STATUS.PENDIENTE);
+      assert.equal(view.verified!.id, verifiedBefore.id);
+      assert.match(padronLines(view, { staff: true }).join("\n"), /Motivo: ARCA no respondió/);
+      // Un doble toque enseguida no vuelve a consultar.
+      const again = await refreshTaxpayerPadron(paula, tp.id, "WEB");
+      assert.ok(again.ok && again.reused);
+      // Pasado el momento, se reintenta y vuelve a quedar verificado.
+      setPadronConsultantForTests(simulatedPadron);
+      await prisma.padronCheck.updateMany({ where: { cuit: paulaCuit, status: PADRON_STATUS.PENDIENTE }, data: { checkedAt: new Date(Date.now() - 60_000) } });
+      const ok = await tap(PAULA_WA, "Reintentar");
+      assert.match(ok.text, /Inscripción y categoría verificadas: Monotributo/);
+      // Sin acceso al contribuyente no se puede consultar desde su ficha.
+      const denied = await refreshTaxpayerPadron(clienteB, tp.id, "WEB");
+      assert.equal(denied.ok, false);
+      const setup = await getSetup(paula);
+      assert.equal(setup.items.find((i) => i.key === "arca")!.status, "LISTO");
+      assert.match(setup.items.find((i) => i.key === "arca")!.detail, /las facturas son simuladas/);
+    } finally {
+      setPadronConsultantForTests(undefined);
+    }
+  });
+  await check("A3. alta con el CUIT de otro cliente: se consulta pero no se muestra nada de ARCA ni de su ficha", async () => {
+    setPadronConsultantForTests(simulatedPadron);
+    try {
+      const W = "+5491155550202";
+      await say(W, "hola, quiero darme de alta");
+      await tap(W, "Empezar");
+      await say(W, "Intruso Prueba");
+      await say(W, "intruso.arca@ejemplo.com");
+      const r = await say(W, elena.cuit);
+      assert.match(r.text, /A qué te dedicás/);
+      assert.ok(!/ARCA|categoría|Elena|CONTRIBUYENTE DEMO/i.test(r.text), r.text);
+      await tap(W, "Cancelar");
+    } finally {
+      setPadronConsultantForTests(undefined);
+    }
+  });
+  await check("A4. alta: sin monotributo en ARCA se avisa y se puede seguir; con ARCA caído se puede reintentar o seguir", async () => {
+    setPadronConsultantForTests(simulatedPadron);
+    try {
+      const W = "+5491155550203";
+      await say(W, "hola, quiero darme de alta");
+      await tap(W, "Empezar");
+      await say(W, "Empresa Prueba");
+      await say(W, "empresa.arca@ejemplo.com");
+      const general = await say(W, validCuit("3055443322"));
+      assert.match(general.text, /Sin inscripción en monotributo: ARCA no informa inscripción en el monotributo\. Figura inscripto en el régimen general[\s\S]*\[Seguir igual\]/);
+      await tap(W, "Escribir otro CUIT");
+      const down = await say(W, validCuit("2099112233")); // "99": el simulador no responde
+      assert.match(down.text, /Verificación pendiente: no pudimos consultar ARCA[\s\S]*Todavía no hay un dato verificado[\s\S]*\[Reintentar\]/);
+      assert.match((await tap(W, "Seguir")).text, /A qué te dedicás/);
+      await tap(W, "Cancelar");
+    } finally {
+      setPadronConsultantForTests(undefined);
+    }
   });
 
   console.log(`\n${passed} verificaciones OK`);

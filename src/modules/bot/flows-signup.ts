@@ -13,14 +13,35 @@ import { showWelcome } from "./flows-home";
 import type { Ctx } from "./core";
 import { monthName, T } from "./copy";
 import { actions, on, textSteps } from "./registry";
+import { arcaStartMonth, consultPadron, getPadronView, PADRON_STATUS, padronLines, type PadronView } from "@/modules/fiscal/padron";
+import { parseStartDate, startDateProblem, withArcaMonth } from "@/modules/taxpayers/start-date";
+import { formatDateAR } from "@/lib/dates";
 
-// Alta de un cliente nuevo desde el chat: nombre y apellido, correo, CUIT y actividad. La fecha de inicio de
-// actividad ya no se pide acá: se completa después, cuando hace falta (ver src/modules/taxpayers/start-date.ts).
+// Alta de un cliente nuevo desde el chat: nombre y apellido, correo, CUIT, actividad y fecha de inicio.
+// Al escribir el CUIT se valida el formato y se consulta la constancia en ARCA (ws_sr_constancia_inscripcion); el
+// resultado queda en la ficha compartida (PadronCheck) que ven igual el bot y la web. Consultar un CUIT no da acceso a
+// nada: si el CUIT ya es de otro cliente del estudio, no se muestran sus datos y el acceso lo aprueba el estudio.
+// La fecha de inicio se pide completa; si ARCA informa el mes, solo el día. Se puede dejar para después (se pide
+// antes de emitir la primera factura).
 // Al confirmar (solo con el botón) se crea la cuenta, queda vinculado este número y se pide el acceso al CUIT,
 // que el estudio aprueba o rechaza en Accesos. Nunca se pide la clave fiscal ni una contraseña: se da una contraseña
 // temporal para entrar a la web, que vence y hay que cambiar al primer ingreso.
 
-type Signup = { name?: string; email?: string; cuit?: string; activity?: string; start?: string; editing?: boolean; lastPrompt?: string };
+type Signup = {
+  name?: string;
+  email?: string;
+  cuit?: string;
+  activity?: string;
+  start?: string;
+  /** Se eligió cargar la fecha de inicio más tarde. */
+  startLater?: boolean;
+  /** Mes de inicio informado por ARCA (AAAA-MM), para pedir solo el día. */
+  arcaMonth?: string | null;
+  /** El CUIT ya es de un cliente del estudio: no se muestran datos de su ficha. */
+  known?: boolean;
+  editing?: boolean;
+  lastPrompt?: string;
+};
 const data = (ctx: Ctx) => ctx.conv.data as Signup;
 const inSignup = (ctx: Ctx) => ctx.conv.flow === "alta";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -28,7 +49,7 @@ const firstName = (name: string) => name.trim().split(/\s+/)[0];
 
 /** Pasos que esperan texto durante el alta (la persona todavía no está vinculada). "g.desde" queda para las altas
  * que empezaron antes del cambio y estaban en ese paso. */
-export const SIGNUP_STEPS = new Set(["g.nombre", "g.correo", "g.cuit", "g.actividad", "g.desde"]);
+export const SIGNUP_STEPS = new Set(["g.nombre", "g.correo", "g.cuit", "g.actividad", "g.desde", "g.inicio"]);
 
 on("g.registro", async (ctx) => {
   ctx.resetFlow();
@@ -116,9 +137,81 @@ textSteps["g.cuit"] = async (ctx, text) => {
     ctx.expect("g.cuit");
     return;
   }
-  data(ctx).cuit = cuit;
-  return next(ctx, askActivity);
+  const d = data(ctx);
+  if (d.cuit !== cuit) {
+    d.start = undefined;
+    d.startLater = false;
+  }
+  d.cuit = cuit;
+  ctx.conv.step = null;
+  return verifyCuit(ctx);
 };
+
+/** Después del CUIT: si todavía falta la actividad se sigue con ella (aunque se haya llegado desde "Corregir"). */
+async function afterCuit(ctx: Ctx) {
+  const d = data(ctx);
+  ctx.conv.step = null;
+  if (!d.activity) {
+    d.editing = false;
+    return askActivity(ctx);
+  }
+  return next(ctx, askActivity);
+}
+
+async function signupStudy() {
+  const study = await prisma.study.findFirst({ where: { acceptsSignups: true } });
+  if (!study) throw new Error("No hay un estudio que acepte altas.");
+  return study;
+}
+
+/** Consulta ARCA para el CUIT del alta y muestra el resultado (o solo que sigue el trámite si el CUIT ya es de otro cliente). */
+async function verifyCuit(ctx: Ctx, force = false) {
+  const d = data(ctx);
+  if (!inSignup(ctx) || !d.cuit) return showWelcome(ctx);
+  const study = await signupStudy();
+  d.known = !!(await prisma.taxpayer.findUnique({ where: { studyId_cuit: { studyId: study.id, cuit: d.cuit } }, select: { id: true } }));
+  const result = await consultPadron({ studyId: study.id, cuit: d.cuit, channel: "WHATSAPP", force });
+  if (!result.ok) {
+    // Sin ARCA configurado en el servidor no hubo consulta: el alta sigue igual que antes.
+    if (result.reason === "SIN_CONEXION") return afterCuit(ctx);
+    ctx.say(result.message);
+    return askCuit(ctx);
+  }
+  const view = result.view;
+  d.arcaMonth = arcaStartMonth(view);
+  const status = view.last?.status;
+  // CUIT de otro cliente del estudio: no se muestra nada de su ficha (ni lo que dice ARCA).
+  if (d.known) {
+    d.arcaMonth = null;
+    return afterCuit(ctx);
+  }
+  const lines = padronLines(view);
+  if (status === PADRON_STATUS.VERIFICADO || status === PADRON_STATUS.INCOMPLETO) {
+    ctx.say([`Consulté tu CUIT ${formatCuit(d.cuit)} en ARCA:`, ...lines].join("\n"));
+    return afterCuit(ctx);
+  }
+  d.lastPrompt = "g.verificar";
+  if (status === PADRON_STATUS.SIN_MONOTRIBUTO) {
+    ctx.say([`Consulté tu CUIT ${formatCuit(d.cuit)} en ARCA:`, ...lines].join("\n"));
+    ctx.buttons("ContadorIA está pensado para monotributistas. Si el CUIT es correcto, podés seguir igual y el estudio lo revisa.", [
+      { title: "Seguir igual", a: "g.seguir" },
+      { title: "Escribir otro CUIT", a: "g.fix", v: "cuit" },
+      cancel,
+    ]);
+    return;
+  }
+  ctx.say(lines.join("\n"));
+  ctx.buttons("Podés reintentar ahora o seguir con el alta: la verificación queda pendiente y se puede repetir después.", [
+    { title: "Reintentar", a: "g.verificar" },
+    { title: "Seguir", a: "g.seguir" },
+    cancel,
+  ]);
+}
+on("g.verificar", async (ctx) => verifyCuit(ctx, true));
+on("g.seguir", async (ctx) => {
+  if (!inSignup(ctx) || !data(ctx).cuit) return showWelcome(ctx);
+  return afterCuit(ctx);
+});
 
 textSteps["g.actividad"] = async (ctx, text) => {
   const activity = text.trim().replace(/\s+/g, " ");
@@ -128,26 +221,59 @@ textSteps["g.actividad"] = async (ctx, text) => {
     return;
   }
   data(ctx).activity = activity;
-  return next(ctx, showSummary);
+  return next(ctx, askStartIfMissing);
 };
 
-// Compatibilidad: una alta empezada antes del cambio que quedó esperando "desde cuándo facturás". Si la persona
-// igual la escribe (mes/año), se conserva como antes; si escribe otra cosa, no se la traba: sigue al resumen.
-textSteps["g.desde"] = async (ctx, text) => {
-  const m = text.trim().match(/^(\d{1,2})\s*[/.-]\s*(\d{4})$/);
-  const month = m ? Number(m[1]) : 0;
-  const year = m ? Number(m[2]) : 0;
-  const ym = m ? `${year}-${String(month).padStart(2, "0")}` : "";
-  if (m && month >= 1 && month <= 12 && year >= 1990 && ym <= todayAR().slice(0, 7)) data(ctx).start = `${ym}-01`;
-  else ctx.say("Ya no hace falta la fecha de inicio para crear la cuenta: la podés cargar después. Sigamos.");
+/** Fecha de inicio: completa, o solo el día si ARCA informó año y mes. Se puede dejar para después. */
+async function askStart(ctx: Ctx) {
+  const d = data(ctx);
+  d.lastPrompt = "g.inicio";
+  const text = d.arcaMonth
+    ? `ARCA informa que empezaste tu actividad en ${monthName(d.arcaMonth)}, pero no dice el día. ¿Qué día fue? Escribí solo el número (1 a 31), tal como figura en tu constancia de inscripción.`
+    : "¿Cuál es tu fecha de inicio de actividad? Está en tu constancia de inscripción de ARCA. Escribila así: 15/03/2022.";
+  ctx.buttons(text, [{ title: "La cargo después", a: "g.inicio.despues" }, cancel]);
+  ctx.expect("g.inicio");
+}
+async function askStartIfMissing(ctx: Ctx) {
+  const d = data(ctx);
+  if (d.start || d.startLater) return showSummary(ctx);
+  return askStart(ctx);
+}
+
+textSteps["g.inicio"] = async (ctx, text) => {
+  const d = data(ctx);
+  const value = parseStartDate(withArcaMonth(text, d.arcaMonth ?? null));
+  const problem = startDateProblem(value);
+  if (problem) {
+    ctx.say(d.arcaMonth && /^\d{1,2}$/.test(text.trim()) ? `Ese día no existe en ${monthName(d.arcaMonth)} o es futuro. Probá de nuevo.` : problem);
+    ctx.expect("g.inicio");
+    return;
+  }
+  d.start = value!;
+  d.startLater = false;
   return next(ctx, showSummary);
+};
+on("g.inicio.despues", async (ctx) => {
+  if (!inSignup(ctx)) return showWelcome(ctx);
+  ctx.conv.step = null;
+  data(ctx).startLater = true;
+  data(ctx).start = undefined;
+  return next(ctx, showSummary);
+});
+
+// Compatibilidad: una alta empezada antes de un cambio que quedó esperando "desde cuándo facturás" (mes/año). Ya no
+// se supone el día 1: se pide la fecha completa (o se deja para después).
+textSteps["g.desde"] = async (ctx) => {
+  ctx.conv.step = null;
+  return askStart(ctx);
 };
 
 async function showSummary(ctx: Ctx) {
   const d = data(ctx);
   if (!inSignup(ctx) || !d.name || !d.email || !d.cuit || !d.activity) return showWelcome(ctx);
+  if (!d.start && !d.startLater) return askStart(ctx);
   d.lastPrompt = "g.resumen";
-  const since = d.start ? `\n• Facturás desde: ${monthName(d.start.slice(0, 7))}` : "";
+  const since = `\n• Inicio de actividad: ${d.start ? formatDateAR(d.start) : "la cargás después (se pide antes de emitir la primera factura)"}`;
   ctx.say(
     `Revisá tus datos:\n• Nombre: ${d.name}\n• Correo: ${d.email}\n• CUIT: ${formatCuit(d.cuit)}\n• Actividad: ${d.activity}${since}\n\nAl confirmar creamos tu cuenta y vinculamos este WhatsApp.`,
   );
@@ -166,6 +292,7 @@ on("g.corregir", async (ctx) => {
     { title: "Correo", a: "g.fix", v: "correo" },
     { title: "CUIT", a: "g.fix", v: "cuit" },
     { title: "Actividad", a: "g.fix", v: "actividad" },
+    { title: "Inicio de actividad", a: "g.fix", v: "inicio" },
     { title: "Volver al resumen", a: "g.resumen" },
   ]);
 });
@@ -176,6 +303,7 @@ on("g.fix", async (ctx, v) => {
   if (v === "correo") return askEmail(ctx);
   if (v === "cuit") return askCuit(ctx);
   if (v === "actividad") return askActivity(ctx);
+  if (v === "inicio") return askStart(ctx);
   data(ctx).editing = false;
   return showSummary(ctx);
 });
@@ -207,6 +335,8 @@ on("g.crear", async (ctx) => {
   const current: CurrentUser = { id: user.id, studyId: user.studyId, studyName: user.study.name, email: user.email, name: user.name, role: ROLES.CLIENTE };
   const association = await requestAssociation(current, { cuit: d.cuit, name: d.name, activity: d.activity, category: "", startDate: d.start });
   await rememberDemoAccount(created.userId);
+  // Lo mismo que muestra la ficha de la web (misma fila de PadronCheck), solo si ya tiene acceso al CUIT.
+  const arca: PadronView | null = association.ok && association.approved ? await getPadronView(user.studyId, d.cuit) : null;
 
   ctx.resetFlow();
   ctx.say(
@@ -217,6 +347,7 @@ on("g.crear", async (ctx) => {
         : association.approved
           ? `Ya tenés acceso a tu panel con el CUIT ${formatCuit(d.cuit)}. El estudio recibió el aviso de tu alta y va a ir cargando tu información.`
           : `Ese CUIT ya está registrado en el estudio: por seguridad, el acceso lo confirma el estudio. Te aviso por acá cuando lo apruebe.`,
+      ...(arca ? ["", "Tu situación en ARCA:", ...padronLines(arca)] : []),
       "",
       "Para entrar a la web:",
       `• ${ctx.origin}/login`,

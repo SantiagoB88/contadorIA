@@ -24,6 +24,16 @@ export function parseStartDate(text: string): string | null {
   return value && isValidYmd(value) ? value : null;
 }
 
+/**
+ * ARCA informa el inicio solo con año y mes (AAAA-MM): en ese caso se pide únicamente el día, tal como figura en la
+ * constancia. Si la persona escribe solo un número, se completa con ese mes; si escribe la fecha entera, se usa esa.
+ */
+export function withArcaMonth(text: string, arcaMonth: string | null): string {
+  const day = text.trim().match(/^(\d{1,2})$/);
+  if (!day || !arcaMonth || !/^\d{4}-\d{2}$/.test(arcaMonth)) return text;
+  return `${day[1]}/${arcaMonth.slice(5)}/${arcaMonth.slice(0, 4)}`;
+}
+
 /** Problema con la fecha (formato, futura o demasiado vieja), o null si sirve. */
 export function startDateProblem(value: string | null): string | null {
   if (!value) return "Escribí la fecha completa, por ejemplo 15/03/2022.";

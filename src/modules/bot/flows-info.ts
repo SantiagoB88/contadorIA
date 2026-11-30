@@ -10,6 +10,7 @@ import { paginate, type Ctx } from "./core";
 import { monthName, T } from "./copy";
 import { limitHeadline, limitPeriod, limitText } from "@/modules/dashboard/limit-text";
 import { on, textSteps } from "./registry";
+import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 
 // Consultas: Mi resumen, Categoría y límites, Deudas y vencimientos, Ver documentos.
 // Mismos servicios que el tablero: los importes coinciden con la web para el mismo contribuyente y período.
@@ -162,8 +163,10 @@ on(
     const data = await getDashboardData(tp, todayAR());
     const rolling = data.periods.find((p) => p.key === "movil12")!;
     const m = data.margin;
+    const padron = await getPadronView(tp.studyId, tp.cuit);
     const lines = [
       `Categoría y límites de ${tp.name}`,
+      ...padronLines(padron).map((l) => `ARCA · ${l}`),
       `Categoría registrada: ${data.category.code ?? "sin cargar"}${data.category.since ? ` (desde el ${formatDateAR(data.category.since)})` : ""}`,
       `Período utilizado: ${formatDateAR(rolling.from)} al ${formatDateAR(rolling.to)}`,
       `Ingresos computables: ${rolling.totalCents === null ? "información incompleta" : formatARS(rolling.totalCents)}`,
@@ -183,12 +186,32 @@ on(
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
       { title: "Ver detalle", desc: "Escala aplicada y categoría orientativa", a: "k.detalle" },
       { title: "Simular un importe", desc: "Cuánto te quedaría hasta el límite", a: "k.simular" },
+      padron.last?.status === PADRON_STATUS.PENDIENTE
+        ? { title: "Reintentar en ARCA", desc: "Volver a consultar tu inscripción", a: "k.arca" }
+        : { title: "Actualizar desde ARCA", desc: "Consultar tu inscripción de nuevo", a: "k.arca" },
       { title: "Consultar mi categoría", desc: "Mandar una consulta al estudio", a: "s.nueva", v: "crear|CATEGORIA" },
       { title: T.menu, a: "menu" },
     ]);
   },
   { readOnly: true },
 );
+
+/** Reintentar o actualizar la verificación en ARCA (misma ficha que la web). */
+on("k.arca", async (ctx) => {
+  const tp = await needTaxpayer(ctx, "k.arca");
+  if (!tp) return;
+  const result = await refreshTaxpayerPadron(ctx.user, tp.id, "WHATSAPP");
+  if (!result.ok) {
+    ctx.say(result.message);
+    return showMenu(ctx);
+  }
+  ctx.say([`Verificación en ARCA de ${tp.name}:`, ...padronLines(result.view)].join("\n"));
+  ctx.buttons("¿Algo más?", [
+    ...(result.view.last?.status === PADRON_STATUS.PENDIENTE ? [{ title: "Reintentar", a: "k.arca" }] : []),
+    { title: "Categoría y límites", a: "m.cat" },
+    { title: T.menu, a: "menu" },
+  ]);
+});
 
 on(
   "k.detalle",

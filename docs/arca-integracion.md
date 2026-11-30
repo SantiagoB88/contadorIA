@@ -51,3 +51,61 @@
   3. Mecanismo: ¿certificado del estudio con delegación de cada cliente (lo recomendado por la documentación), o certificado propio de cada cliente?
   4. ¿Quién gestiona el certificado y en qué ambiente se homologa primero?
   5. Proveedor de correo real para producción (hoy solo la bandeja local).
+
+## Padrón de ARCA conectado (30/11/2026)
+
+### Qué backend atiende el bot
+
+- El webhook de WhatsApp (`src/app/api/whatsapp/webhook`) y el motor del bot (`src/modules/bot/`) viven **en esta misma app Next.js**, con la misma base SQLite (Prisma) que el dashboard. En el VPS (`https://contadoria.co`, rama `feat/piloto-vps`) corre esto.
+- `Mateobonacalza/ContadorSmart` (remoto `mateo`) es otro bot, en Express, con datos simulados (`server/flows/mockBackend.js`) y sin base compartida. **No participa** del flujo que corre: no se tocó.
+
+### Qué se implementó
+
+- Cliente propio del **WSAA** (`src/providers/arca/wsaa.ts`): arma el TRA, lo firma como CMS con `openssl` (la clave privada nunca la lee la app: se le pasa la ruta a openssl), lo manda a `LoginCms` y guarda el ticket (token y sign, unas 12 h) en un archivo del servidor con permisos 600 (`ARCA_TA_DIR`). Reutiliza el ticket hasta 10 minutos antes de vencer, porque ARCA rechaza pedir otro si hay uno vigente.
+- Cliente del padrón **`ws_sr_constancia_inscripcion`, método `getPersona_v2`** (`src/providers/arca/padron-ws.ts`), según el manual oficial V4.1 (marzo 2026). Lee nombre, tipo de persona, monotributo (categoría, desde cuándo, actividad, alta del impuesto 20), régimen general y errores.
+- **Ficha compartida** (`PadronCheck`, `src/modules/fiscal/padron.ts`): cada consulta se guarda con resultado, fuente (homologación, producción o simulado) y fecha. La web y el bot leen la misma fila y usan el mismo texto (`padronLines`). Cuatro resultados:
+  1. **Inscripción y categoría verificadas** (monotributo con categoría);
+  2. **Sin inscripción en monotributo** (régimen general, CUIT inactivo o inexistente);
+  3. **Respuesta incompleta** (por ejemplo, monotributo sin categoría o constancia bloqueada);
+  4. **Verificación pendiente** (ARCA no respondió o hay un problema de configuración): se puede **reintentar** y se sigue mostrando el **último dato verificado con su fecha**.
+- **Alta por WhatsApp**: al escribir el CUIT se valida el formato y se consulta ARCA. Si el CUIT ya es de otro cliente del estudio no se muestra nada (ni de ARCA ni de su ficha) y el acceso lo sigue aprobando el estudio: consultar un CUIT no da acceso a facturación, documentos ni historial.
+- **Fecha de inicio**: el alta la pide. Si ARCA informa solo año y mes, se pide **solo el día** tal como figura en la constancia. Se puede dejar para después; antes de emitir se vuelve a pedir (también solo el día si ARCA dio el mes) y el borrador se retoma.
+- **Dónde se ve**: bot → Categoría y límites (con "Actualizar desde ARCA" o "Reintentar en ARCA"); web → ficha del contribuyente en el estudio (con el motivo técnico) y Categoría y límites del cliente (botón Reintentar / Actualizar); Mi configuración muestra el estado.
+- La **categoría registrada** sigue siendo la del estudio (`CategoryHistory`): ARCA nunca la cambia sola.
+- Sin `ARCA_PADRON_ENV` el sistema funciona como antes (no consulta, no frena el alta).
+- Diagnóstico sin tocar la base: `npx tsx scripts/arca-diagnostico.ts [CUIT]`.
+
+### Probado de verdad contra ARCA (30/11/2026, desde la compu)
+
+- Padrón de homologación, método `dummy`: `appserver OK, authserver OK, dbserver OK`.
+- `getPersona_v2` con un token inválido: ARCA responde `Token malformado` (el formato del pedido es correcto y ya valida credenciales).
+- WSAA de homologación con un certificado autofirmado descartable: responde `cms.cert.untrusted` (la firma y el envío funcionan; falta un certificado emitido por ARCA).
+- Dato: el manual V4.1 indica `awshomo.arca.gob.ar`, pero ese nombre **no existe en DNS** todavía; `awshomo.afip.gov.ar` sí responde. Se usa el segundo por defecto y se puede cambiar con `ARCA_HOMO_PADRON_URL`.
+
+**Falta para la consulta autenticada:** un certificado de homologación emitido por ARCA (WSASS) y la autorización al servicio. Es un trámite con clave fiscal: no se puede hacer desde acá.
+
+### Trámite: certificado de homologación (lo hace quien tenga clave fiscal de persona física, nivel 3)
+
+Quién: Santiago o el contador, con **su** clave fiscal de persona física (WSASS no acepta la de una empresa). Nadie la comparte por chat.
+
+1. **Adherir WSASS**: ARCA con clave fiscal → *Administrador de Relaciones de Clave Fiscal* → *Adherir servicio* → ARCA → *Servicios interactivos* → **WSASS - Autogestión Certificados Homologación**. Cerrar sesión y volver a entrar: aparece WSASS en *Mis servicios*. (Manual: https://www.arca.gob.ar/ws/WSASS/WSASS_como_adherirse.pdf)
+2. **Generar la clave y el pedido en el VPS** (así la clave privada nunca sale del servidor). Reemplazar `20123456789` por el CUIT de quien hace el trámite:
+   ```
+   sudo mkdir -p /etc/contadorsmart/arca && cd /etc/contadorsmart/arca
+   sudo openssl genrsa -out homo.key 2048
+   sudo openssl req -new -key homo.key -subj "/C=AR/O=ContadorIA/CN=contadoria-homo/serialNumber=CUIT 20123456789" -out homo.csr
+   sudo cat homo.csr
+   ```
+3. **Crear el certificado**: WSASS → *Nuevo Certificado* → alias `contadoria-homo` → pegar el contenido de `homo.csr` → *Crear DN y Obtener Certificado*. Copiar el texto `-----BEGIN CERTIFICATE----- …` y guardarlo en el VPS como `/etc/contadorsmart/arca/homo.crt`.
+4. **Autorizar el servicio**: WSASS → *Crear Autorización a Servicio* → alias `contadoria-homo` → *CUIT representado*: el mismo CUIT → servicio **ws_sr_constancia_inscripcion** → *Crear Autorización de Acceso*. Para la factura C de homologación (entrega 6) repetir con el servicio **wsfe**.
+5. **Permisos** (solo el usuario del servicio lee la clave): `sudo chown -R contadorsmart:contadorsmart /etc/contadorsmart/arca && sudo chmod 700 /etc/contadorsmart/arca && sudo chmod 600 /etc/contadorsmart/arca/*` (`contadorsmart` es el usuario del servicio en systemd).
+6. **Variables** en `/etc/contadorsmart/contadorsmart.env` (`sudo nano /etc/contadorsmart/contadorsmart.env`): `ARCA_PADRON_ENV=HOMOLOGACION`, `ARCA_HOMO_CUIT`, `ARCA_HOMO_CERT=/etc/contadorsmart/arca/homo.crt`, `ARCA_HOMO_KEY=/etc/contadorsmart/arca/homo.key`, `ARCA_TA_DIR=/etc/contadorsmart/arca/ta`. Reiniciar el servicio.
+7. **Verificar**: en el VPS: `sudo bash -c 'set -a; . /etc/contadorsmart/contadorsmart.env; set +a; cd /opt/contadorsmart; sudo -E -u contadorsmart env PATH=$PATH npx tsx scripts/arca-diagnostico.ts'` (corre como el usuario del servicio, así el ticket queda guardado con el dueño correcto y la app lo reutiliza). Tiene que decir `WSAA: ticket de acceso OK` y mostrar los datos del CUIT del certificado. Después, en el bot: Categoría y límites → *Actualizar desde ARCA*.
+
+Errores frecuentes: `cms.cert.untrusted` (el certificado no es de WSASS o es de producción), `coe.notAuthorized` (falta el paso 4), `xml.generationTime.invalid` (el reloj del servidor está corrido: revisar `timedatectl`), `Token malformado`/`cuitRepresentada` (el CUIT de `ARCA_HOMO_CUIT` no es el del certificado o no está en la autorización).
+
+### Producción (más adelante, separado)
+
+- Certificado con *Administración de Certificados Digitales* (clave fiscal del CUIT del estudio) a partir de otro CSR generado en el VPS (`prod.key`/`prod.csr`), y en el *Administrador de Relaciones* asociarlo al servicio **ws_sr_constancia_inscripcion** (y a **wsfe** para facturar). Guías oficiales: https://www.arca.gob.ar/ws/documentacion/wsaa.asp.
+- Variables propias: `ARCA_PADRON_ENV=PRODUCCION`, `ARCA_PROD_CUIT`, `ARCA_PROD_CERT`, `ARCA_PROD_KEY`. Las de homologación no se mezclan.
+- Para emitir por cada cliente, cada contribuyente delega el web service de facturación en el CUIT del estudio (ver arriba) — entrega 6.

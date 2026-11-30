@@ -25,6 +25,7 @@ model Study {
   accessRequests AccessRequest[]
   scaleVersions  TaxScaleVersion[]
   plans          Plan[]
+  padronChecks   PadronCheck[]
 }
 
 // Plan de suscripción del estudio: qué módulos ve cada cliente. Sin cobros (fuera de alcance): solo habilita módulos.
@@ -584,4 +585,30 @@ model NotificationPreference {
   updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([userId, channel, type])
+}
+
+// Consulta de la constancia de inscripción en el padrón de ARCA (ws_sr_constancia_inscripcion). Es la "ficha
+// compartida": la misma fila la leen el bot y la web. Se guarda cada consulta (historial); la vigente es la última y
+// el "último dato verificado" es la última con resultado confirmado. Se busca por (estudio, CUIT), así sirve también
+// antes de que exista el contribuyente (alta por WhatsApp). La categoría registrada sigue en CategoryHistory: esta
+// tabla nunca la cambia sola.
+model PadronCheck {
+  id               String   @id @default(cuid())
+  studyId          String
+  study            Study    @relation(fields: [studyId], references: [id])
+  cuit             String
+  source           String // ARCA_HOMOLOGACION | ARCA_PRODUCCION | SIMULADO | SIN_CONEXION
+  status           String // VERIFICADO | SIN_MONOTRIBUTO | INCOMPLETO | PENDIENTE
+  checkedAt        DateTime @default(now())
+  legalName        String?
+  personType       String? // FISICA | JURIDICA
+  category         String? // letra informada por ARCA (no es la categoría registrada del estudio)
+  categorySince    String? // AAAA-MM
+  activity         String?
+  monotributoSince String? // AAAA-MM (ARCA informa año y mes)
+  detail           String? // explicación corta: mensajes de ARCA o motivo de la falla técnica
+  channel          String // WEB | WHATSAPP | SISTEMA
+  requestedById    String?
+
+  @@index([studyId, cuit, checkedAt])
 }

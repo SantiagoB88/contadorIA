@@ -1,5 +1,14 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Feedback de testing, entrega 1: consulta a ARCA al ingresar el CUIT 🟡 (30/11/2026, rama `feat/piloto-vps`)
+
+- **Backend del bot confirmado:** el webhook y el bot están en esta app (`src/modules/bot/`, misma base SQLite/Prisma que el dashboard). El bot de `Mateobonacalza/ContadorSmart` es otro proyecto (Express, datos simulados) y no participa.
+- **Hecho:** cliente WSAA + `ws_sr_constancia_inscripcion`/`getPersona_v2` (manual oficial V4.1), ficha compartida `PadronCheck` con los cuatro resultados (verificado, sin monotributo, incompleta, pendiente) y reintento, alta por WhatsApp que consulta ARCA y pide la fecha de inicio (solo el día si ARCA da el mes), pedido del día antes de emitir, tarjeta "Situación en ARCA" en la ficha del estudio y en Categoría y límites, "Actualizar / Reintentar en ARCA" en el bot. Detalle y trámite en `docs/arca-integracion.md`.
+- **Hablado de verdad con ARCA (homologación):** padrón `dummy` OK; `getPersona_v2` responde "Token malformado" a un token falso (formato correcto); WSAA responde `cms.cert.untrusted` a un certificado autofirmado (firma y envío correctos).
+- **Bloqueado:** la consulta autenticada necesita el certificado de homologación de WSASS y la autorización a `ws_sr_constancia_inscripcion` (trámite con clave fiscal; pasos en `docs/arca-integracion.md`).
+- **Pruebas:** typecheck OK; `npm run verify` 142/142 (A1–A4 nuevas, con padrón simulado) + `tests/arca.ts` 8/8 (con ejemplos del manual y firma real con openssl); `next build` OK en carpeta aparte. **No corridas:** pruebas de navegador (`npm run test:e2e`) y prueba desde un celular real.
+- **Siguiente:** entregas 2 a 6 del feedback (activación por correo, Mi resumen, Documentos, Mi estudio, WSFEv1).
+
 ## UX parte 1: menú agrupado y entrada del estudio ✅ (19/11/2026, rama `feat/piloto-vps`, sin commitear)
 
 - **Menú** (`src/components/AppNav.tsx`): grupos por tarea ("Mi monotributo", "Con mi estudio", "Mi cuenta"; para el estudio "Clientes", "Configuración del estudio", "Mi cuenta") con una línea que explica cada sección. El celular usa el mismo menú, en una columna. El simulador del bot queda en su propio grupo "Demo".

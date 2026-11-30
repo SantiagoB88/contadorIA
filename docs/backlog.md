@@ -31,7 +31,12 @@
 - [x] Testing con usuarios: alta sin fecha de inicio, receptores CUIT → datos → alias, configuración y pedido de ayuda, Mi resumen sin derivación, texto del límite
 - [ ] Facturación recurrente (propuesta en docs/propuesta-facturacion-recurrente.md, con preguntas)
 - [ ] Ingresos Brutos (alcance a definir: docs/propuesta-ingresos-brutos.md)
-- [ ] Integración con ARCA: padrón (ws_sr_constancia_inscripcion) y emisión (WSFEv1) con certificado del estudio y delegación (docs/arca-integracion.md)
+- [x] Integración con ARCA: cliente WSAA y padrón (ws_sr_constancia_inscripcion, getPersona_v2), ficha compartida y alta por CUIT (docs/arca-integracion.md)
+- [ ] ARCA: certificado de homologación (WSASS) y autorización a ws_sr_constancia_inscripcion → probar la consulta autenticada (trámite con clave fiscal)
+- [ ] ARCA: emisión de factura C con WSFEv1 en homologación (entrega 6 del feedback)
+- [ ] ARCA: certificado de producción y delegación de cada cliente
+- [ ] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
+- [ ] ARCA: límite de consultas por número en el alta (hoy se reutiliza 10 minutos por CUIT, sin tope por persona)
 - [ ] Solicitudes por WhatsApp: dos eventos idénticos exactamente a la vez pueden dar un error de clave duplicada en lugar de devolver la misma solicitud (el pedido de ayuda ya lo maneja)
 - [ ] Revisar `src/app/(app)/loading.tsx` (archivo local sin commitear): con él, la navegación a Movimientos no terminaba en la versión compilada
 - [x] Demo de Vercel: solicitudes, facturas, documentos (datos) y demás creados en la demo viajan en el navegador y se ven en todas las copias
