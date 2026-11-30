@@ -100,7 +100,7 @@ export default async function DebtsPage({ searchParams }: { searchParams: Search
       {debt.all.length === 0 ? (
         <EmptyState title="No hay vencimientos cargados">
           {debt.state === "SIN_DATOS"
-            ? "El estudio todavía no cargó información. Esto no significa que no tengas deuda."
+            ? "Todavía no hay una revisión de deudas del estudio. Que no figure nada no significa que no tengas deuda: podés pedir una revisión desde Solicitudes."
             : "El estudio no informó vencimientos para este contribuyente."}
         </EmptyState>
       ) : (

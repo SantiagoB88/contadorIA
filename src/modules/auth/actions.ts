@@ -7,8 +7,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getOrigin } from "@/lib/origin";
 import { passwordProblem } from "@/lib/crypto";
-import { isRateLimited, registerFailedAttempt, requireUser } from "@/lib/auth";
-import { registerUser, requestPasswordReset, resetPassword, sendVerificationEmail, verifyEmail } from "./service";
+import { createSession, isRateLimited, registerFailedAttempt, requireUser } from "@/lib/auth";
+import { activateAccount, registerUser, requestPasswordReset, resetPassword, sendVerificationEmail, verifyEmail } from "./service";
 import { prisma } from "@/lib/db";
 import { refreshDemoAccounts, rememberDemoAccountByEmail, restoreDemoAccounts } from "@/lib/demo-accounts";
 
@@ -131,3 +131,23 @@ async function resendVerificationActionAccion(_prev: AuthFormState): Promise<Aut
 }
 
 export const resendVerificationAction = demoAction(resendVerificationActionAccion);
+
+/** "Activar mi cuenta": elige la contraseña con el enlace del correo y entra directo al panel. */
+async function activateActionAccion(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
+  const token = String(formData.get("token") ?? "");
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirm") ?? "");
+  const problem = passwordProblem(password);
+  if (problem) return { ok: false, message: "Revisá los campos marcados.", fieldErrors: { password: problem } };
+  if (password !== confirm) {
+    return { ok: false, message: "Revisá los campos marcados.", fieldErrors: { confirm: "Las contraseñas no coinciden." } };
+  }
+  await restoreDemoAccounts();
+  const userId = await activateAccount(token, password);
+  if (!userId) return { ok: false, message: "El enlace ya se usó o venció. Pedí uno nuevo desde WhatsApp: Mi cuenta → Entrar a la web → Reenviar correo." };
+  await refreshDemoAccounts();
+  await createSession(userId);
+  redirect("/dashboard?bienvenida=1");
+}
+
+export const activateAction = demoAction(activateActionAccion);

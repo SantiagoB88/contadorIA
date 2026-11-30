@@ -251,10 +251,10 @@ export function computeMargin(
   scale: ScaleInfo | null,
 ): MarginInfo {
   if (!categoryCode) {
-    return { available: false, categoryCode: null, reason: "No hay una categoría registrada a la fecha de corte. El estudio debe cargarla." };
+    return { available: false, categoryCode: null, reason: "El estudio todavía no informó tu categoría para esa fecha: sin ella no se puede calcular el límite. Podés consultarlo con el estudio." };
   }
   if (!scale) {
-    return { available: false, categoryCode, reason: "No hay una escala de categorías vigente para la fecha de corte." };
+    return { available: false, categoryCode, reason: "No hay una escala de categorías vigente para esa fecha: sin los topes no se puede calcular el límite." };
   }
   const limit = scale.limits.find((l) => l.code === categoryCode);
   if (!limit || limit.annualLimitCents <= 0n) {
@@ -264,7 +264,7 @@ export function computeMargin(
     return {
       available: false,
       categoryCode,
-      reason: "Información incompleta: faltan datos de los últimos 12 meses, así que no se puede calcular cuánto podés facturar hasta el límite.",
+      reason: "Falta información de una parte de los 12 meses evaluados, así que no se puede calcular cuánto te queda hasta el límite.",
     };
   }
 

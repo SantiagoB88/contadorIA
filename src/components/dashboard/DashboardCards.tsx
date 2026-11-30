@@ -3,6 +3,8 @@ import { Badge, Card, type Tone } from "@/components/ui";
 import { LIMIT_TITLE, limitDetail, limitHeadline } from "@/modules/dashboard/limit-text";
 import { formatARS } from "@/lib/money";
 import { formatDateAR } from "@/lib/dates";
+import { billingDetail, billingHeadline, billingSituation, CATEGORY_NOT_SET, DUE_NO_DATA } from "@/modules/dashboard/period-text";
+import type { DashboardData } from "@/modules/dashboard/metrics";
 import type { AlertLevel, MarginInfo, MonthBar, PeriodMetric } from "@/modules/dashboard/metrics";
 import type { DebtSummary } from "@/modules/fiscal/obligations";
 import { DEBT_STATE, debtStateText } from "@/components/fiscal/FiscalViews";
@@ -13,7 +15,8 @@ function compactARS(cents: bigint): string {
   return `$${compact.format(Number(cents / 100n))}`;
 }
 
-export function PeriodCard({ period, taxpayerId }: { period: PeriodMetric; taxpayerId: string }) {
+export function PeriodCard({ period, taxpayerId, coverage }: { period: PeriodMetric; taxpayerId: string; coverage: DashboardData["coverage"] }) {
+  const situation = billingSituation(period);
   const href = `/dashboard/movimientos?c=${encodeURIComponent(taxpayerId)}&desde=${period.from}&hasta=${period.to}`;
   return (
     <Card className="flex flex-col">
@@ -21,11 +24,15 @@ export function PeriodCard({ period, taxpayerId }: { period: PeriodMetric; taxpa
         <h2 className="text-sm font-medium text-slate-600">{period.label}</h2>
         {period.coverage === "PARCIAL" && <Badge tone="warning">Parcial</Badge>}
       </div>
-      {period.totalCents === null ? (
-        <p className="mt-2 text-lg font-semibold text-amber-800">Información incompleta</p>
+      {situation === "SIN_INFORMACION" ? (
+        <p className="mt-2 text-base font-semibold text-amber-800">{billingHeadline(period)}</p>
       ) : (
-        <p className="tabular mt-2 text-2xl font-semibold tracking-tight text-navy">{formatARS(period.totalCents)}</p>
+        <p className="tabular mt-2 text-2xl font-semibold tracking-tight text-navy">
+          {formatARS(period.totalCents!)}
+          {situation === "PARCIAL" && <span className="ml-1 text-sm font-medium text-amber-800">(parcial)</span>}
+        </p>
       )}
+      <p className="mt-1 text-xs text-slate-600">{billingDetail(period, coverage)}</p>
       <p className="mt-1 text-xs text-slate-500">
         {formatDateAR(period.from)} – {formatDateAR(period.to)}
       </p>
@@ -68,7 +75,7 @@ export function MarginCard({ margin, detailHref }: { margin: MarginInfo; detailH
           <Badge tone="warning">No disponible</Badge>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          Categoría registrada: <strong>{margin.categoryCode ?? "sin cargar"}</strong>
+          Categoría registrada: <strong>{margin.categoryCode ?? CATEGORY_NOT_SET}</strong>
         </p>
         <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{margin.reason}</p>
         <DetailLink href={detailHref} />
@@ -250,7 +257,7 @@ export function UpcomingCard({ debt, href }: { debt: DebtSummary; href: string }
       <h2 className="font-semibold text-navy">Próximos vencimientos</h2>
       {next.length === 0 ? (
         <p className="mt-3 text-sm text-slate-600">
-          {debt.state === "SIN_DATOS" ? "El estudio todavía no cargó vencimientos." : "No hay vencimientos pendientes cargados."}
+          {debt.state === "SIN_DATOS" ? DUE_NO_DATA : "No hay vencimientos pendientes informados."}
         </p>
       ) : (
         <ul className="mt-3 divide-y divide-slate-100 text-sm">

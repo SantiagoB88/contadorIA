@@ -5,7 +5,8 @@ import { cuitProblem, formatCuit, isValidCuit, normalizeCuit } from "@/lib/cuit"
 import { todayAR } from "@/lib/dates";
 import { formatPhone } from "@/lib/phone";
 import type { CurrentUser } from "@/lib/auth";
-import { issueTempPassword, registerFromChannel, TEMP_PASSWORD_HOURS } from "@/modules/auth/service";
+import { ACTIVATION_HOURS, changePendingEmail, isPendingActivation, registerFromChannel, resendActivation } from "@/modules/auth/service";
+import { TOKEN_TYPE } from "@/lib/constants";
 import { requestAssociation } from "@/modules/access/service";
 import { createBotInvite, linkNewAccount } from "./links";
 import { rememberDemoAccount } from "@/lib/demo-accounts";
@@ -349,75 +350,118 @@ on("g.crear", async (ctx) => {
           : `Ese CUIT ya está registrado en el estudio: por seguridad, el acceso lo confirma el estudio. Te aviso por acá cuando lo apruebe.`,
       ...(arca ? ["", "Tu situación en ARCA:", ...padronLines(arca)] : []),
       "",
-      "Para entrar a la web:",
-      `• ${ctx.origin}/login`,
-      `• Correo: ${d.email}`,
-      `• Contraseña temporal: ${created.tempPassword}`,
-      `Vence en ${TEMP_PASSWORD_HOURS} horas y al entrar te pedimos que elijas la tuya.`,
-      "",
-      publicDemoTools() ? `Te mandamos un correo para confirmar tu dirección. (Demo: los correos no salen; se ven en ${ctx.origin}/dev/correos)` : "Como te registraste desde este WhatsApp, no hace falta confirmar el correo para entrar.",
-      "",
-      "Próximo paso: entrá a la web con esos datos y elegí tu contraseña. Lo que te falte configurar lo ves en Mi perfil → Tu configuración, o acá en Mi cuenta → Mi configuración.",
+      ...activationSteps(d.email),
+      ...(publicDemoTools() ? [`(Demo: los correos no salen; se ven en ${ctx.origin}/dev/correos)`] : []),
     ].join("\n"),
   );
-  if (association.ok && association.approved) {
-    ctx.buttons("¿Seguimos?", [
-      { title: T.menuButton, a: "menu" },
-      { title: "Mi configuración", a: "c.config" },
-      { title: "Necesito ayuda", a: "c.ayuda" },
-    ]);
-  } else {
-    ctx.buttons("Mientras tanto podés:", [
-      { title: T.pendingStatus, a: "p.estado" },
-      { title: T.pendingAsk, a: "p.consultar" },
-      { title: "Necesito ayuda", a: "c.ayuda" },
-    ]);
-  }
+  ctx.buttons("¿No te llegó o el correo está mal?", [
+    association.ok && association.approved ? { title: T.menuButton, a: "menu" } : { title: T.pendingStatus, a: "p.estado" },
+    { title: "Reenviar correo", a: "c.activar.reenviar" },
+    { title: "Corregir correo", a: "c.activar.correo" },
+  ]);
 });
 
-/** Contraseña temporal para entrar a la web (solo cuentas que todavía no eligieron la suya). */
+/** Los pasos para activar la cuenta (mismo texto al terminar el alta, al reenviar y al corregir). */
+function activationSteps(email: string) {
+  return [
+    `Te mandamos un correo a ${email} con el botón *Activar mi cuenta*.`,
+    "1. Abrilo desde el celular y tocá el botón.",
+    "2. Elegí tu contraseña.",
+    "3. Listo: entrás directo a tu panel.",
+    `El botón sirve una sola vez y vence en ${ACTIVATION_HOURS} horas. Si no lo ves, revisá Spam o Promociones.`,
+  ];
+}
+
+/** Entrar a la web: con contraseña propia, cómo ingresar; si todavía no activó la cuenta, el correo de activación. */
 on(
   "c.clave",
   async (ctx) => {
     const user = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
     if (!user.mustChangePassword) {
       ctx.say(
-        `Para entrar a la web usá tu correo (${user.email}) y tu contraseña: ${ctx.origin}/login\nSi no la recordás, en la web tocá ¿Olvidaste tu contraseña? y te mandamos un enlace al correo. Por seguridad no doy contraseñas nuevas por acá a cuentas que ya eligieron la suya.`,
+        `Para entrar a la web usá tu correo (${user.email}) y tu contraseña: ${ctx.origin}/login\nSi no la recordás, en la web tocá ¿Olvidaste tu contraseña? y te mandamos un enlace al correo. Por seguridad no doy contraseñas por acá.`,
       );
       ctx.buttons("¿Algo más?", [{ title: T.menu, a: "menu" }]);
       return;
     }
+    // Sin activar (o con una contraseña temporal vieja): se entra con el correo de activación.
     ctx.say(
-      `Para entrar a la web:\n• ${ctx.origin}/login\n• Correo: ${user.email}\n• Contraseña: la temporal que te di al crear la cuenta (vence a las ${TEMP_PASSWORD_HOURS} horas).`,
+      isPendingActivation(user)
+        ? activationSteps(user.email).join("\n")
+        : `Para elegir tu contraseña te mando un correo a ${user.email} con el botón *Activar mi cuenta*. (Si tenés una contraseña temporal que te dio el estudio, también sirve en ${ctx.origin}/login.)`,
     );
-    ctx.buttons("¿No la tenés o no te funciona?", [
-      { title: "Generar otra", a: "c.clave.nueva" },
+    ctx.buttons("¿Qué hacemos?", [
+      { title: isPendingActivation(user) ? "Reenviar correo" : "Mandame el correo", a: "c.activar.reenviar" },
+      { title: "Corregir correo", a: "c.activar.correo" },
       { title: T.menu, a: "menu" },
     ]);
   },
   { noTaxpayer: true },
 );
+// Botones de mensajes viejos ("Generar otra"): ya no se dan contraseñas por chat.
+on("c.clave.nueva", async (ctx) => actions["c.clave"](ctx), { noTaxpayer: true });
+on("c.clave.ok", async (ctx) => actions["c.clave"](ctx), { noTaxpayer: true });
+
+/** Hasta 3 correos de activación cada 10 minutos por cuenta (cuenta en la base, sobrevive a reinicios). */
+async function tooManyActivationMails(userId: string) {
+  const since = new Date(Date.now() - 10 * 60_000);
+  return (await prisma.authToken.count({ where: { userId, type: TOKEN_TYPE.ACTIVAR_CUENTA, createdAt: { gte: since } } })) >= 3;
+}
+
 on(
-  "c.clave.nueva",
+  "c.activar.reenviar",
   async (ctx) => {
-    ctx.buttons("¿Te genero una contraseña temporal nueva? La anterior deja de funcionar.", [
-      { title: "Sí, generar", a: "c.clave.ok" },
-      { title: T.cancel, a: "menu" },
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+    if (!user.mustChangePassword) return actions["c.clave"](ctx);
+    if (await tooManyActivationMails(user.id)) {
+      ctx.say("Ya te mandamos varios correos hace poco. Esperá unos minutos y revisá Spam o Promociones. Si la dirección está mal, corregila.");
+    } else {
+      // Una cuenta con contraseña temporal del estudio también puede activarse por correo (pasa a "sin activar").
+      if (!isPendingActivation(user)) await prisma.user.update({ where: { id: user.id }, data: { tempPasswordExpiresAt: null } });
+      const sent = await resendActivation(user.id, ctx.origin);
+      await rememberDemoAccount(user.id, true);
+      ctx.say(sent.ok ? ["Listo, te lo reenvié. El enlace anterior ya no sirve.", ...activationSteps(sent.email)].join("\n") : sent.message);
+    }
+    ctx.buttons("¿Algo más?", [
+      { title: "Corregir correo", a: "c.activar.correo" },
+      { title: T.menu, a: "menu" },
     ]);
   },
   { noTaxpayer: true },
 );
+
 on(
-  "c.clave.ok",
+  "c.activar.correo",
   async (ctx) => {
     const user = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
     if (!user.mustChangePassword) return actions["c.clave"](ctx);
-    const password = await issueTempPassword(user.id);
-    await rememberDemoAccount(user.id, true);
-    ctx.say(
-      `Para entrar a la web:\n• ${ctx.origin}/login\n• Correo: ${user.email}\n• Contraseña temporal: ${password}\nVence en ${TEMP_PASSWORD_HOURS} horas y al entrar te pedimos que elijas la tuya.`,
-    );
-    ctx.buttons("¿Algo más?", [{ title: T.menu, a: "menu" }]);
+    ctx.buttons(`Ahora el correo es ${user.email}. Escribí el correo correcto y te mando ahí el botón para activar la cuenta.`, [{ title: T.cancel, a: "menu" }]);
+    ctx.expect("c.correo");
   },
   { noTaxpayer: true },
 );
+
+textSteps["c.correo"] = async (ctx, text) => {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (!user.mustChangePassword) return actions["c.clave"](ctx);
+  if (await tooManyActivationMails(user.id)) {
+    ctx.say("Ya te mandamos varios correos hace poco. Esperá unos minutos y probá de nuevo.");
+    ctx.buttons("¿Algo más?", [{ title: T.menu, a: "menu" }]);
+    return;
+  }
+  if (!isPendingActivation(user)) await prisma.user.update({ where: { id: user.id }, data: { tempPasswordExpiresAt: null } });
+  const result = await changePendingEmail(user.id, text, ctx.origin);
+  if (!result.ok) {
+    ctx.say(`${result.message} Escribilo de nuevo o tocá Cancelar.`);
+    ctx.buttons("Escribí el correo correcto.", [{ title: T.cancel, a: "menu" }]);
+    ctx.expect("c.correo");
+    return;
+  }
+  await rememberDemoAccount(user.id, true);
+  ctx.conv.step = null;
+  ctx.say(["Listo, actualicé tu correo. El enlace anterior ya no sirve.", ...activationSteps(result.email)].join("\n"));
+  ctx.buttons("¿Algo más?", [
+    { title: "Reenviar correo", a: "c.activar.reenviar" },
+    { title: T.menu, a: "menu" },
+  ]);
+};

@@ -12,6 +12,9 @@ import { ScaleStatusBadge, validityText } from "@/components/fiscal/FiscalViews"
 import { Badge, Card, EmptyState, Notice, PageHeader } from "@/components/ui";
 import { PadronCard } from "@/components/fiscal/PadronCard";
 import { getPadronView } from "@/modules/fiscal/padron";
+import { evaluationLines } from "@/modules/dashboard/limit-text";
+import { NO_INFO } from "@/modules/dashboard/period-text";
+import { todayAR } from "@/lib/dates";
 
 export const metadata = { title: "Categoría y límites · ContadorIA" };
 
@@ -79,7 +82,7 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
           <PadronCard view={padron} taxpayerId={taxpayer.id} />
           <Card>
             <h2 className="font-semibold text-navy">Categoría registrada</h2>
-            <p className="tabular mt-2 text-3xl font-semibold text-navy">{category.code ?? "Sin categoría"}</p>
+            <p className="tabular mt-2 text-3xl font-semibold text-navy">{category.code ?? "Sin informar"}</p>
             <p className="mt-1 text-sm text-slate-600">
               {category.since ? `Rige desde el ${formatDateAR(category.since)}` : "Sin fecha de inicio registrada"} · Cargada
               por el estudio
@@ -123,8 +126,20 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
           </Card>
         </div>
 
-        <div className="lg:col-span-3">
+        <div className="space-y-4 lg:col-span-3">
           <MarginCard margin={margin} />
+          <Card>
+            <h2 className="font-semibold text-navy">Qué período se evalúa</h2>
+            <ul className="mt-2 space-y-1 text-sm text-slate-700">
+              {evaluationLines(rolling, taxpayer.startDate, todayAR()).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-slate-500">
+              El mes que elegís en Inicio sirve para ver tus movimientos; la categoría se mira siempre con 12 meses hasta la
+              fecha de corte. La recategorización oficial es semestral (enero y julio) y la define el estudio.
+            </p>
+          </Card>
         </div>
       </div>
 
@@ -140,7 +155,7 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
           <div>
             <dt className="text-slate-500">Ingresos computables</dt>
             <dd className="text-slate-800">
-              {rolling.totalCents === null ? "Información incompleta" : formatARS(rolling.totalCents)} ·{" "}
+              {rolling.totalCents === null ? NO_INFO : `${formatARS(rolling.totalCents)}${rolling.coverage === "PARCIAL" ? " (parcial)" : ""}`} ·{" "}
               <Link href={movimientosHref} className="font-medium text-brand-700 hover:underline">
                 ver {rolling.invoiceCount} {rolling.invoiceCount === 1 ? "comprobante" : "comprobantes"}
               </Link>

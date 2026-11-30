@@ -71,7 +71,14 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
       status: "LISTO",
       detail: `Ingresás a la web con ${dbUser.email}.`,
     },
-    dbUser.mustChangePassword
+    dbUser.mustChangePassword && !dbUser.tempPasswordExpiresAt
+      ? {
+          key: "clave",
+          label: "Activar tu cuenta",
+          status: "PENDIENTE",
+          detail: `Abrí el correo que te mandamos a ${dbUser.email} y tocá Activar mi cuenta para elegir tu contraseña. ¿No llegó? En WhatsApp: Mi cuenta → Entrar a la web → Reenviar correo.`,
+        }
+      : dbUser.mustChangePassword
       ? {
           key: "clave",
           label: "Tu contraseña",

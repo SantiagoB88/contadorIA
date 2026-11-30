@@ -6,17 +6,18 @@ import { prisma } from "@/lib/db";
 import { formatARS, parseAmountToCents } from "@/lib/money";
 import { todayAR } from "@/lib/dates";
 import type { CurrentUser } from "@/lib/auth";
-import { alertLevel, getDashboardData, periodRanges } from "@/modules/dashboard/metrics";
+import { alertLevel, getDashboardData, periodRanges, resolveCutDate } from "@/modules/dashboard/metrics";
 import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { cuitCheckDigit, isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { parseStartDate, setStartDate } from "@/modules/taxpayers/start-date";
 import { ArcaError, setPadronConsultantForTests, setPadronForTests, simulatedPadron } from "@/providers/padron";
 import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 import { limitDetail, limitHeadline, limitText } from "@/modules/dashboard/limit-text";
+import { billingDetail, billingHeadline, billingSituation } from "@/modules/dashboard/period-text";
 import { getSetup, requestHelp } from "@/modules/profile/setup";
 import { passwordProblem } from "@/lib/crypto";
 import { TOKEN_TYPE } from "@/lib/constants";
-import { findLoginCandidates, isTokenUsable, parseLoginIdentifier, registerUser, requestPasswordReset, resetPassword, verifyEmail } from "@/modules/auth/service";
+import { activateAccount, findLoginCandidates, isTokenUsable, parseLoginIdentifier, registerUser, requestPasswordReset, resetPassword, verifyEmail } from "@/modules/auth/service";
 import { mail, setMailTransportForTests, smtpConfigured } from "@/providers/mail";
 import { mailReachesPeople } from "@/lib/mail-status";
 import { assignPlan, deletePlan, getUserModules, hasModule, listPlans, savePlan } from "@/modules/plans/service";
@@ -1037,8 +1038,8 @@ async function main() {
       assert.ok(hasChoice(NUEVO, t), t);
     }
     assert.ok(!hasChoice(NUEVO, "Cambiar contribuyente")); // tiene uno solo
-    await tap(NUEVO, "Mi resumen");
-    assert.match((await tap(NUEVO, "Este mes")).text, /Resumen de Persona WhatsApp[\s\S]*no cargó la facturación/);
+    // Un solo toque: el mes actual, sin falsos ceros.
+    assert.match((await tap(NUEVO, "Mi resumen")).text, /Mi resumen de Persona WhatsApp · [a-z]+ \d{4}[\s\S]*No hay información disponible para este período/);
     const guest = await say(BRUNO_WA, "hola");
     assert.match(guest.text, /¿Cómo querés empezar\?/);
     assert.ok(!guest.text.includes("Bruno Díaz"));
@@ -1058,8 +1059,7 @@ async function main() {
     assert.ok(r.ok);
     assert.ok(!r.message.includes("Ana Gómez"));
     assert.ok(!(await say(NUEVO, "menu")).text.includes("Ana Gómez"));
-    await tap(NUEVO, "Mi resumen");
-    assert.ok(!(await tap(NUEVO, "Este mes")).text.includes("Ana Gómez"));
+    assert.ok(!(await tap(NUEVO, "Mi resumen")).text.includes("Ana Gómez"));
   });
   await check("5. cliente A no puede consultar a B aunque se fuerce el contribuyente guardado", async () => {
     await say(ANA_WA, "hola");
@@ -1143,8 +1143,11 @@ async function main() {
     const data = await getDashboardData(ana, todayAR());
     for (const [label, key] of [["Este mes", "mensual"], ["Este año", "anual"]] as const) {
       await useTaxpayer(ANA_WA, "Ana Gómez");
-      await tap(ANA_WA, "Mi resumen");
-      const r = await tap(ANA_WA, label);
+      let r = await tap(ANA_WA, "Mi resumen"); // abre directo el mes actual
+      if (label !== "Este mes") {
+        await tap(ANA_WA, "Cambiar período");
+        r = await tap(ANA_WA, label);
+      }
       const period = data.periods.find((p) => p.key === key)!;
       if (period.totalCents !== null) assert.ok(r.text.includes(formatARS(period.totalCents)), `${key}: ${r.text}`);
     }
@@ -1153,7 +1156,7 @@ async function main() {
     if (data.margin.available) assert.ok(m.text.includes(formatARS(data.margin.limitCents)));
     const rolling = data.periods.find((p) => p.key === "movil12")!;
     if (rolling.totalCents !== null) assert.ok(m.text.includes(formatARS(rolling.totalCents)));
-    assert.match(m.text, /no reemplaza la recategorización oficial/);
+    assert.match(m.text, /la recategorización oficial es semestral/);
   });
   const SECRET_WA = "NOTA-INTERNA-WHATSAPP-77";
   await check("12. solicitud desde el bot → respuesta en el backoffice → aviso → el cliente la lee por el bot", async () => {
@@ -1230,14 +1233,13 @@ async function main() {
     const diego = await byName("Diego Fernández");
     await prisma.taxpayerAccess.create({ data: { userId: clienteA.id, taxpayerId: diego.id, status: "APROBADO" } });
     await useTaxpayer(ANA_WA, "Diego Fernández");
-    await tap(ANA_WA, "Mi resumen");
-    assert.match((await tap(ANA_WA, "Este mes")).text, /Datos parciales/);
+    assert.match((await tap(ANA_WA, "Mi resumen")).text, /\(parcial\)|Tenemos tu facturación desde/);
     await say(ANA_WA, "menu");
     assert.match((await tap(ANA_WA, "Categoría y límites")).text, /no se puede calcular/i);
     await say(ANA_WA, "menu");
     await tap(ANA_WA, "Deudas y vencimientos");
     const debts = await tap(ANA_WA, "Próximos vencimientos");
-    assert.match(debts.text, /no cargó información/);
+    assert.match(debts.text, /Todavía no hay (vencimientos informados|una revisión de deudas)/);
     assert.ok(!/Sin deuda/i.test(debts.text));
     await prisma.taxpayerAccess.deleteMany({ where: { userId: clienteA.id, taxpayerId: diego.id } });
   });
@@ -1268,7 +1270,7 @@ async function main() {
     const menu = await say(ANA_WA, "menu");
     const n = choicesOf(menu.replies.at(-1)!).findIndex((c) => c.title === "Mi resumen") + 1;
     assert.match(fallbackText(menu.replies.at(-1)!), new RegExp(`${n}\\. Mi resumen`));
-    assert.match((await say(ANA_WA, String(n))).text, /¿Qué período querés ver\?/);
+    assert.match((await say(ANA_WA, String(n))).text, /Mi resumen de Ana Gómez · /);
   });
   await check("19. límites de WhatsApp: títulos recortados y nunca más de 3 botones o 10 filas", () => {
     const b = buttonsMessage("x", [{ id: "t.1", title: "Un título demasiado largo para un botón" }]);
@@ -1446,14 +1448,14 @@ async function main() {
     const done = await tap(LUCIA, "Crear mi cuenta");
     assert.match(done.text, /Creamos tu cuenta y vinculamos este WhatsApp/);
     assert.ok(!/clave fiscal:/i.test(done.text));
-    const temp = done.text.match(/Contraseña temporal: (\S+)/)![1];
-    assert.match(temp, /^[A-Za-z2-9]{12}$/); // sin guiones: se copia entera con doble clic
+    // Ya no se da una contraseña por chat: se manda el correo con el botón "Activar mi cuenta".
+    assert.ok(!/Contraseña|contraseña temporal/.test(done.text), done.text);
+    assert.match(done.text, /Te mandamos un correo a lucia\.alta@ejemplo\.com con el botón \*Activar mi cuenta\*[\s\S]*Elegí tu contraseña[\s\S]*\[Reenviar correo\] \[Corregir correo\]/);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     assert.equal(await prisma.user.count(), users + 1);
     assert.equal(user.role, "CLIENTE");
     assert.ok(user.mustChangePassword);
-    assert.ok(user.tempPasswordExpiresAt! > new Date(Date.now() + 71 * 60 * 60 * 1000));
-    assert.ok(await verifyPassword(temp, user.passwordHash));
+    assert.equal(user.tempPasswordExpiresAt, null);
     assert.equal(user.phone, "+54 9 11 5555 0105");
     assert.equal((await getActiveLink(LUCIA))!.userId, user.id);
     assert.equal((await getActiveLink(LUCIA))!.method, "ALTA_BOT");
@@ -1468,27 +1470,44 @@ async function main() {
     assert.equal(tp.startDate, null);
     assert.ok(await getAuthorizedTaxpayer(await asCurrentUser(email), tp.id));
     assert.ok(await prisma.outboxEmail.findFirst({ where: { to: admin.email, subject: { contains: "Cliente nuevo: Lucía Fernández" } } }));
-    assert.ok(await prisma.outboxEmail.findFirst({ where: { to: email, subject: { contains: "Confirmá tu correo" } } }));
+    /** Token del último correo de activación mandado a esa dirección (el enlace apunta al dominio configurado). */
+    const activationToken = async (to: string) => {
+      const m = await prisma.outboxEmail.findFirstOrThrow({ where: { to, subject: "Activá tu cuenta de ContadorIA" }, orderBy: { createdAt: "desc" } });
+      assert.ok(m.body.includes(`${botOrigin}/activar?token=`), m.body);
+      return m.body.match(/\/activar\?token=(\S+)/)![1];
+    };
+    const t1 = await activationToken(email);
+    // Abrir el enlace (o la vista previa del correo) no lo consume: solo se valida.
+    assert.ok(await isTokenUsable(t1, TOKEN_TYPE.ACTIVAR_CUENTA));
+    assert.ok(await isTokenUsable(t1, TOKEN_TYPE.ACTIVAR_CUENTA));
     assert.match((await say(LUCIA, "menu")).text, /Estás consultando Lucía Fernández/);
-    // "Entrar a la web" recuerda los datos y no invalida la contraseña; otra solo si se pide.
+    // Entrar a la web → Reenviar correo: el enlace anterior deja de servir.
     await tap(LUCIA, "Mi cuenta");
-    assert.match((await tap(LUCIA, "Entrar a la web")).text, /la temporal que te di al crear la cuenta/);
-    assert.ok(await verifyPassword(temp, (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash));
-    await tap(LUCIA, "Generar otra");
-    const again = await tap(LUCIA, "Sí, generar");
-    const temp2 = again.text.match(/Contraseña temporal: (\S+)/)![1];
-    const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    assert.ok(await verifyPassword(temp2, after.passwordHash));
-    assert.ok(!(await verifyPassword(temp, after.passwordHash)));
-    // Ya con su contraseña, el asistente no da contraseñas nuevas.
-    const lucia = await asCurrentUser(email);
-    assert.ok((await changePassword(lucia, temp2, "MiClave2026", "MiClave2026")).ok);
-    const changed = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    assert.equal(changed.mustChangePassword, false);
-    assert.equal(changed.tempPasswordExpiresAt, null);
+    assert.match((await tap(LUCIA, "Entrar a la web")).text, /Activar mi cuenta[\s\S]*\[Reenviar correo\]/);
+    assert.match((await tap(LUCIA, "Reenviar correo")).text, /te lo reenvié\. El enlace anterior ya no sirve/);
+    const t2 = await activationToken(email);
+    assert.notEqual(t2, t1);
+    assert.equal(await isTokenUsable(t1, TOKEN_TYPE.ACTIVAR_CUENTA), false);
+    // Corregir el correo: uno ya usado por otra cuenta no se acepta (sin revelar de quién es); uno nuevo sí.
+    await tap(LUCIA, "Corregir correo");
+    assert.match((await say(LUCIA, "cliente.a@contadorsmart.local")).text, /No podemos usar ese correo/);
+    assert.match((await say(LUCIA, "lucia.cambio@ejemplo.com")).text, /actualicé tu correo[\s\S]*lucia\.cambio@ejemplo\.com/);
+    assert.equal(await isTokenUsable(t2, TOKEN_TYPE.ACTIVAR_CUENTA), false);
+    const t3 = await activationToken("lucia.cambio@ejemplo.com");
+    // Límite: 3 correos cada 10 minutos.
+    assert.match((await tap(LUCIA, "Reenviar correo")).text, /Ya te mandamos varios correos hace poco/);
+    // Activar: elige su contraseña, el correo queda confirmado y el enlace no sirve dos veces.
+    assert.equal(await activateAccount(t3, "MiClave2026"), user.id);
+    assert.equal(await activateAccount(t3, "OtraClave2026"), null);
+    const activated = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    assert.equal(activated.mustChangePassword, false);
+    assert.ok(activated.emailVerifiedAt);
+    assert.ok(await verifyPassword("MiClave2026", activated.passwordHash));
+    await prisma.user.update({ where: { id: user.id }, data: { email } }); // vuelve al correo que usan las pruebas siguientes
+    // Ya con su contraseña, el asistente no da ni pide contraseñas.
     await say(LUCIA, "menu");
     await tap(LUCIA, "Mi cuenta");
-    assert.match((await tap(LUCIA, "Entrar a la web")).text, /no doy contraseñas nuevas por acá/);
+    assert.match((await tap(LUCIA, "Entrar a la web")).text, /Por seguridad no doy contraseñas por acá/);
   });
   await check("30. alta por chat con un CUIT que ya es de otro cliente: queda pendiente y el estudio la aprueba con aviso", async () => {
     const TERCERO = "+5491155550107";
@@ -1795,16 +1814,51 @@ async function main() {
 
   await check("M8. Mi resumen: sin 'Consultar al estudio' (sigue en el menú principal) y con el texto del límite", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mi resumen");
-    const r = await tap(ANA_WA, "Este mes");
+    const r = await tap(ANA_WA, "Mi resumen");
     assert.ok(!hasChoice(ANA_WA, "Consultar al estudio"), r.text);
     assert.ok(hasChoice(ANA_WA, "Cambiar período") && hasChoice(ANA_WA, "Menú"));
-    assert.match(r.text, /Podés facturar .* más antes de alcanzar el límite|Superaste el límite|Llegaste justo al límite|no se puede calcular/);
+    // El mes de Mi resumen es para ver movimientos: la categoría tiene su propio período.
+    assert.match(r.text, /Tu categoría se evalúa con otro período \(12 meses\)/);
     assert.ok(!/[Mm]argen/.test(r.text), r.text);
     await say(ANA_WA, "menu");
     assert.ok(hasChoice(ANA_WA, "Hablar con el estudio"));
     const talk = await tap(ANA_WA, "Hablar con el estudio");
     assert.ok(talk.replies.length > 0);
+    await say(ANA_WA, "menu");
+  });
+
+  await check("E3. Mi resumen: mes con facturación, cero confirmado y sin información; cambiar de período actualiza fechas y valores", async () => {
+    const ana = await byName("Ana Gómez");
+    const carla = await byName("Carla Ruiz");
+    const anaMonth = (await getDashboardData(ana, todayAR())).periods.find((p) => p.key === "mensual")!;
+    const carlaMonth = (await getDashboardData(carla, todayAR())).periods.find((p) => p.key === "mensual")!;
+    assert.equal(billingSituation(carlaMonth), "CONFIRMADO");
+    assert.equal(billingHeadline(carlaMonth), `Facturación del período: ${formatARS(0n)}`);
+    assert.match(billingDetail(carlaMonth, null), /No hubo facturas en este período/);
+    // Parcial con comprobantes: importe marcado como parcial; parcial sin comprobantes: sin información.
+    const partial = { ...anaMonth, coverage: "PARCIAL" as const, totalCents: 500_000n, invoiceCount: 2 };
+    assert.equal(billingHeadline(partial), `Facturación del período: ${formatARS(500_000n)} (parcial)`);
+    assert.equal(billingHeadline({ ...partial, invoiceCount: 0, totalCents: 0n }), "No hay información disponible para este período.");
+    assert.equal(billingHeadline({ ...anaMonth, coverage: "SIN_DATOS", totalCents: null }), "No hay información disponible para este período.");
+    // En el bot: un toque muestra el mes actual de Argentina; Cambiar período → mes anterior cambia fechas y valores.
+    await useTaxpayer(ANA_WA, "Ana Gómez");
+    const now = await tap(ANA_WA, "Mi resumen");
+    const ym = todayAR().slice(0, 7);
+    assert.match(now.text, new RegExp(`Del 01/${ym.slice(5)}/${ym.slice(0, 4)} al ${todayAR().split("-").reverse().join("/")}`));
+    assert.ok(now.text.includes(billingHeadline(anaMonth)), now.text);
+    await tap(ANA_WA, "Cambiar período");
+    const prev = await tap(ANA_WA, "Mes anterior");
+    const [py, pm] = ym.split("-").map(Number);
+    const prevYm = pm === 1 ? `${py - 1}-12` : `${py}-${String(pm - 1).padStart(2, "0")}`;
+    const prevData = (await getDashboardData(ana, resolveCutDate(prevYm))).periods.find((p) => p.key === "mensual")!;
+    assert.match(prev.text, new RegExp(`Del 01/${prevYm.slice(5)}/${prevYm.slice(0, 4)} al `));
+    assert.ok(prev.text.includes(billingHeadline(prevData)), prev.text);
+    // Categoría con fecha histórica: categoría y tope de esa fecha, y el período que se evalúa.
+    await say(ANA_WA, "menu");
+    await tap(ANA_WA, "Categoría y límites");
+    await tap(ANA_WA, "Ver otra fecha");
+    const hist = await tap(ANA_WA, /^[a-z]+ \d{4}$/);
+    assert.match(hist.text, /Categoría y límites de Ana Gómez al \d{2}\/\d{2}\/\d{4}[\s\S]*Período que se evalúa[\s\S]*Consulta histórica/);
     await say(ANA_WA, "menu");
   });
 

@@ -102,7 +102,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
       {coverage !== "COMPLETA" && (
         <Notice tone="warning" title="Información incompleta para este rango">
           {coverage === "SIN_DATOS"
-            ? "El estudio todavía no cargó datos para estas fechas: el total no representa la facturación real."
+            ? "No hay información de facturación para estas fechas: el total no representa la facturación real."
             : "Falta información de una parte del rango: el total puede ser menor que la facturación real."}
         </Notice>
       )}

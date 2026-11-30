@@ -1,7 +1,8 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { prisma } from "@/lib/db";
 
-export type MailMessage = { to: string; subject: string; body: string };
+/** `body` es el texto plano (va siempre y es lo que queda en la copia); `html`, opcional, la versión con botón. */
+export type MailMessage = { to: string; subject: string; body: string; html?: string };
 
 // Contrato del proveedor de correo.
 // - Siempre se guarda una copia en la base (OutboxEmail): la bandeja local de la demo y el registro de lo enviado.
@@ -41,7 +42,7 @@ function smtp(): Transporter {
 
 class Mailer implements NotificationProvider {
   async send(message: MailMessage) {
-    await prisma.outboxEmail.create({ data: message });
+    await prisma.outboxEmail.create({ data: { to: message.to, subject: message.subject, body: message.body } });
     if (!smtpConfigured() && !transporter) {
       console.log(`[correo local] Para: ${message.to} · ${message.subject}`);
       return;
@@ -52,6 +53,7 @@ class Mailer implements NotificationProvider {
         to: message.to,
         subject: message.subject,
         text: message.body,
+        ...(message.html ? { html: message.html } : {}),
         disableFileAccess: true,
         disableUrlAccess: true,
       });

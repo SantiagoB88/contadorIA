@@ -224,7 +224,7 @@ export async function recordDebtReview(
 export function debtStateText(summary: DebtSummary): string {
   switch (summary.state) {
     case "SIN_DATOS":
-      return "El estudio todavía no cargó información de deudas. Que no haya datos no significa que no haya deuda.";
+      return "Todavía no hay una revisión de deudas del estudio. Que no figure nada no significa que no haya deuda: podés pedirle una revisión al estudio.";
     case "PENDIENTE_REVISION":
       return summary.paymentInformed.length > 0 && summary.review?.status === "REVISADA"
         ? "Hay pagos informados que el estudio todavía no verificó."

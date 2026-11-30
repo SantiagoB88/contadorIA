@@ -100,7 +100,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Se
             <span>CUIT {formatCuit(taxpayer.cuit)}</span>
             <span>{taxpayer.activity}</span>
             <span>
-              Monotributo · Cat. {data.category.code ?? "sin cargar"}
+              Monotributo · Cat. {data.category.code ?? "sin informar"}
               {data.category.code !== taxpayer.categoryCode && " (a la fecha de corte)"}
             </span>
           </span>
@@ -135,7 +135,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Se
             </span>
           </>
         ) : (
-          <Badge tone="warning">Sin datos cargados</Badge>
+          <Badge tone="warning">Sin facturación registrada</Badge>
         )}
       </div>
 
@@ -158,20 +158,21 @@ export default async function DashboardPage({ searchParams }: { searchParams: Se
       )}
 
       {!data.coverage && (
-        <Notice tone="warning" title="Información incompleta">
-          El estudio todavía no cargó la facturación de este contribuyente. Los indicadores se van a mostrar cuando haya datos.
+        <Notice tone="warning" title="No hay información de facturación todavía">
+          Las facturas que emitas desde ContadorIA aparecen solas. Si facturás con otro sistema, el estudio incorpora esos
+          comprobantes; mientras tanto, los totales dicen “No hay información disponible” en lugar de mostrar un cero.
         </Notice>
       )}
       {data.coverage && !data.coverage.complete && (
-        <Notice tone="warning" title="Información incompleta">
-          Solo hay datos desde el {formatDateAR(data.coverage.fromDate)}. Los períodos anteriores no se pueden calcular con
-          seguridad.
+        <Notice tone="warning" title="Información parcial">
+          Tenemos tu facturación desde el {formatDateAR(data.coverage.fromDate)}. Los períodos que empiezan antes se muestran
+          como parciales o sin información.
         </Notice>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {data.periods.map((p) => (
-          <PeriodCard key={p.key} period={p} taxpayerId={taxpayer.id} />
+          <PeriodCard key={p.key} period={p} taxpayerId={taxpayer.id} coverage={data.coverage} />
         ))}
       </div>
 

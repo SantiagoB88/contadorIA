@@ -9,13 +9,16 @@ import { mail } from "@/providers/mail";
 
 const VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
+/** El enlace de "Activar mi cuenta" vence a las 72 horas. */
+export const ACTIVATION_HOURS = 72;
+const ACTIVATION_TTL_MS = ACTIVATION_HOURS * 60 * 60 * 1000;
 
 type TokenType = (typeof TOKEN_TYPE)[keyof typeof TOKEN_TYPE];
 
 /** Crea un token de un solo uso e invalida los anteriores del mismo tipo. Devuelve el token en claro. */
 export async function issueToken(userId: string, type: TokenType): Promise<string> {
   const token = newRandomToken();
-  const ttl = type === TOKEN_TYPE.VERIFICAR_CORREO ? VERIFY_TTL_MS : RESET_TTL_MS;
+  const ttl = type === TOKEN_TYPE.VERIFICAR_CORREO ? VERIFY_TTL_MS : type === TOKEN_TYPE.ACTIVAR_CUENTA ? ACTIVATION_TTL_MS : RESET_TTL_MS;
   await prisma.$transaction([
     prisma.authToken.updateMany({ where: { userId, type, usedAt: null }, data: { usedAt: new Date() } }),
     prisma.authToken.create({
@@ -199,14 +202,96 @@ export async function issueTempPassword(userId: string): Promise<string> {
   return password;
 }
 
-export type ChannelSignupResult =
-  | { ok: true; userId: string; tempPassword: string }
-  | { ok: false; reason: "EMAIL_EN_USO" | "CERRADO"; message: string };
+export type ChannelSignupResult = { ok: true; userId: string } | { ok: false; reason: "EMAIL_EN_USO" | "CERRADO"; message: string };
+
+// ───────────── Activación de la cuenta por correo (alta desde WhatsApp) ─────────────
+// La persona termina el alta en el chat y recibe un correo con un único botón, "Activar mi cuenta". El enlace sirve
+// una sola vez, vence a las 72 horas y se invalida al reenviar o corregir el correo. Abrir el enlace (o que lo abra la
+// vista previa del correo) no consume nada: se consume recién al guardar la contraseña elegida. Por chat nunca se da
+// ni se pide una contraseña.
+
+/** Cuenta creada por WhatsApp que todavía no eligió su contraseña (no tiene una temporal del estudio). */
+export function isPendingActivation(user: { mustChangePassword: boolean; tempPasswordExpiresAt: Date | null }): boolean {
+  return user.mustChangePassword && !user.tempPasswordExpiresAt;
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Correo con un único botón principal. El texto plano lleva el mismo enlace para los clientes de correo sin HTML. */
+export function activationEmail(name: string, link: string) {
+  const first = name.trim().split(/\s+/)[0] || "Hola";
+  const body = `Hola ${first}:\n\nTu cuenta de ContadorIA está casi lista. Para activarla, abrí este enlace desde el celular o la compu, elegí tu contraseña y entrás directo a tu panel:\n\n${link}\n\nEl enlace sirve una sola vez y vence en ${ACTIVATION_HOURS} horas. Si no pediste esta cuenta, ignorá este correo.`;
+  const html = `<!doctype html><html lang="es"><body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:12px;padding:28px">
+<tr><td style="font-size:20px;font-weight:bold;color:#112D4E;padding-bottom:12px">Hola ${escapeHtml(first)}</td></tr>
+<tr><td style="font-size:16px;line-height:1.5;padding-bottom:24px">Tu cuenta de ContadorIA está casi lista. Tocá el botón, elegí tu contraseña y entrás directo a tu panel.</td></tr>
+<tr><td align="center" style="padding-bottom:24px"><a href="${escapeHtml(link)}" style="display:inline-block;background:#2457D6;color:#ffffff;text-decoration:none;font-size:18px;font-weight:bold;padding:16px 32px;border-radius:10px">Activar mi cuenta</a></td></tr>
+<tr><td style="font-size:13px;line-height:1.5;color:#475569">El botón sirve una sola vez y vence en ${ACTIVATION_HOURS} horas. Si no pediste esta cuenta, ignorá este correo.</td></tr>
+</table></td></tr></table></body></html>`;
+  return { subject: "Activá tu cuenta de ContadorIA", body, html };
+}
+
+/** Manda (o reenvía) el correo de activación. Invalida el enlace anterior. */
+export async function sendActivationEmail(user: { id: string; email: string; name: string }, origin: string) {
+  const token = await issueToken(user.id, TOKEN_TYPE.ACTIVAR_CUENTA);
+  const message = activationEmail(user.name, `${origin.replace(/\/$/, "")}/activar?token=${token}`);
+  await mail.send({ to: user.email, ...message });
+}
+
+/** Elige la contraseña con un enlace de activación válido. Confirma el correo (lo recibió) y cierra otras sesiones. */
+export async function activateAccount(token: string, password: string): Promise<string | null> {
+  const userId = await consumeToken(token, TOKEN_TYPE.ACTIVAR_CUENTA);
+  if (!userId) return null;
+  const passwordHash = await hashPassword(password);
+  const user = await prisma.$transaction(async (tx) => {
+    const u = await tx.user.update({
+      where: { id: userId },
+      data: { passwordHash, emailVerifiedAt: new Date(), mustChangePassword: false, tempPasswordExpiresAt: null },
+    });
+    await tx.session.deleteMany({ where: { userId } });
+    await tx.authToken.updateMany({ where: { userId, type: TOKEN_TYPE.VERIFICAR_CORREO, usedAt: null }, data: { usedAt: new Date() } });
+    return u;
+  });
+  await audit({ studyId: user.studyId, actorId: user.id, action: "ACCOUNT_ACTIVATED", entity: "User", entityId: user.id });
+  return user.id;
+}
+
+export type ActivationResult = { ok: true; email: string } | { ok: false; reason: "YA_ACTIVA" | "EMAIL_INVALIDO" | "EMAIL_EN_USO"; message: string };
+
+/** Reenvía el correo de activación (solo cuentas que todavía no eligieron su contraseña). */
+export async function resendActivation(userId: string, origin: string): Promise<ActivationResult> {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (!isPendingActivation(user)) return { ok: false, reason: "YA_ACTIVA", message: "Tu cuenta ya está activada." };
+  await sendActivationEmail(user, origin);
+  await audit({ studyId: user.studyId, actorId: user.id, action: "ACTIVATION_RESENT", entity: "User", entityId: user.id });
+  return { ok: true, email: user.email };
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Corrige el correo de una cuenta sin activar y manda el enlace a la dirección nueva (el anterior deja de servir). */
+export async function changePendingEmail(userId: string, newEmail: string, origin: string): Promise<ActivationResult> {
+  const email = newEmail.trim().toLowerCase();
+  if (!EMAIL.test(email) || email.length > 120) return { ok: false, reason: "EMAIL_INVALIDO", message: "Ese correo no parece válido." };
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (!isPendingActivation(user)) return { ok: false, reason: "YA_ACTIVA", message: "Tu cuenta ya está activada: el correo lo cambia el estudio." };
+  if (email === user.email) return resendActivation(userId, origin);
+  if (await prisma.user.findUnique({ where: { email } })) {
+    return { ok: false, reason: "EMAIL_EN_USO", message: "No podemos usar ese correo. Probá con otro." };
+  }
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: null } }),
+    prisma.authToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } }),
+  ]);
+  await audit({ studyId: user.studyId, actorId: user.id, action: "ACTIVATION_EMAIL_CHANGED", entity: "User", entityId: user.id });
+  await sendActivationEmail({ id: user.id, email, name: user.name }, origin);
+  return { ok: true, email };
+}
 
 /**
- * Alta de un cliente desde el asistente de WhatsApp. La persona no elige contraseña por chat: se le da una temporal
- * (vence y hay que cambiarla al entrar). El correo se confirma igual que en la web; mientras tanto puede entrar porque
- * el número de WhatsApp desde el que se registró queda vinculado (prueba que el teléfono es suyo).
+ * Alta de un cliente desde el asistente de WhatsApp. No se da ni se pide una contraseña por chat: se manda el correo
+ * de activación y la persona elige la suya. Mientras tanto la cuenta tiene una contraseña aleatoria que nadie conoce.
  * Si el correo ya tiene cuenta no se crea otra: se le avisa al dueño del correo, igual que en el registro web.
  */
 export async function registerFromChannel(input: { name: string; email: string; phone: string }, origin: string): Promise<ChannelSignupResult> {
@@ -223,20 +308,19 @@ export async function registerFromChannel(input: { name: string; email: string; 
   const study = await prisma.study.findFirst({ where: { acceptsSignups: true }, orderBy: { createdAt: "asc" } });
   if (!study) return { ok: false, reason: "CERRADO", message: "El registro no está habilitado en este momento." };
 
-  const tempPassword = newTempPassword();
   const user = await prisma.user.create({
     data: {
       studyId: study.id,
       email,
       name: input.name.trim(),
       phone: input.phone,
-      passwordHash: await hashPassword(tempPassword),
+      passwordHash: await hashPassword(newRandomToken()), // nadie la conoce: se elige al activar
       role: ROLES.CLIENTE,
       mustChangePassword: true,
-      tempPasswordExpiresAt: new Date(Date.now() + TEMP_PASSWORD_HOURS * 60 * 60 * 1000),
+      tempPasswordExpiresAt: null,
     },
   });
   await audit({ studyId: study.id, actorId: user.id, action: "USER_REGISTER", entity: "User", entityId: user.id, detail: "Alta desde WhatsApp" });
-  await sendVerificationEmail(user, origin);
-  return { ok: true, userId: user.id, tempPassword };
+  await sendActivationEmail(user, origin);
+  return { ok: true, userId: user.id };
 }

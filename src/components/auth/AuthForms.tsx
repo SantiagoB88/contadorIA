@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ActionForm, useActionForm } from "@/components/ActionForm";
 import {
+  activateAction,
   registerAction,
   requestResetAction,
   resetPasswordAction,
@@ -159,6 +160,26 @@ export function ResetPasswordForm({ token }: { token: string }) {
       <Field id="confirm" label="Repetí la contraseña" type="password" autoComplete="new-password" error={e.confirm} />
       <SubmitButton pendingText="Guardando…" className="w-full">
         Guardar contraseña
+      </SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** Activación de una cuenta creada por WhatsApp: elegir la contraseña y entrar. */
+export function ActivateForm({ token, email }: { token: string; email: string }) {
+  const [state, action] = useActionForm<AuthFormState>(activateAction, {});
+  const e = state.fieldErrors ?? {};
+  return (
+    <ActionForm form={action} className="space-y-4" noValidate>
+      <input type="hidden" name="token" value={token} />
+      <p className="text-sm text-slate-600">
+        Cuenta: <strong>{email}</strong>. Elegí tu contraseña: la vas a usar para entrar desde la web.
+      </p>
+      <Feedback state={state} />
+      <Field id="password" label="Tu contraseña" type="password" autoComplete="new-password" hint="Mínimo 8 caracteres, con al menos una letra y un número." error={e.password} />
+      <Field id="confirm" label="Repetila" type="password" autoComplete="new-password" error={e.confirm} />
+      <SubmitButton pendingText="Activando…" className="w-full">
+        Activar y entrar
       </SubmitButton>
     </ActionForm>
   );

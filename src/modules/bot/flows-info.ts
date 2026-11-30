@@ -8,8 +8,9 @@ import { listRequestsForUser } from "@/modules/requests/service";
 import { activeTaxpayer, chooseTaxpayer, showMenu } from "./flows-home";
 import { paginate, type Ctx } from "./core";
 import { monthName, T } from "./copy";
-import { limitHeadline, limitPeriod, limitText } from "@/modules/dashboard/limit-text";
-import { on, textSteps } from "./registry";
+import { evaluationLines, limitHeadline, limitPeriod, limitText } from "@/modules/dashboard/limit-text";
+import { actions, on, textSteps } from "./registry";
+import { billingDetail, billingHeadline, CATEGORY_NOT_SET, DUE_NO_DATA } from "@/modules/dashboard/period-text";
 import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 
 // Consultas: Mi resumen, Categoría y límites, Deudas y vencimientos, Ver documentos.
@@ -54,17 +55,24 @@ function ymOffset(delta: number) {
 
 // ───────────── Mi resumen ─────────────
 
-on("m.resumen", async (ctx) => {
-  const tp = await needTaxpayer(ctx, "m.resumen");
-  if (!tp) return;
-  ctx.list(`Mi resumen de ${tp.name}. ¿Qué período querés ver?`, "Elegir período", [
-    { title: "Este mes", desc: monthName(ymOffset(0)), a: "r.ver", v: "mes" },
-    { title: "Mes anterior", desc: monthName(ymOffset(-1)), a: "r.ver", v: ymOffset(-1) },
-    { title: "Este año", desc: `Enero a hoy de ${todayAR().slice(0, 4)}`, a: "r.ver", v: "anio" },
-    { title: "Otro período", desc: "Elegir un mes", a: "r.otro", v: "0" },
-    { title: T.menu, a: "menu" },
-  ]);
-});
+// Mi resumen abre directo el mes actual (fecha de Argentina). "Cambiar período" ofrece los mismos períodos que antes.
+on("m.resumen", async (ctx) => actions["r.ver"](ctx, "mes"), { readOnly: true });
+
+on(
+  "r.periodos",
+  async (ctx) => {
+    const tp = await needTaxpayer(ctx, "r.periodos");
+    if (!tp) return;
+    ctx.list(`Mi resumen de ${tp.name}. ¿Qué período querés ver?`, "Elegir período", [
+      { title: "Este mes", desc: monthName(ymOffset(0)), a: "r.ver", v: "mes" },
+      { title: "Mes anterior", desc: monthName(ymOffset(-1)), a: "r.ver", v: ymOffset(-1) },
+      { title: "Este año", desc: `Enero a hoy de ${todayAR().slice(0, 4)}`, a: "r.ver", v: "anio" },
+      { title: "Otro mes", desc: "Elegir un mes", a: "r.otro", v: "0" },
+      { title: T.menu, a: "menu" },
+    ]);
+  },
+  { readOnly: true },
+);
 
 on("r.otro", async (ctx, v) => {
   const page = Number(v ?? 0);
@@ -76,7 +84,7 @@ on("r.otro", async (ctx, v) => {
     [
       ...slice.map((ym) => ({ title: monthName(ym), a: "r.ver", v: ym })),
       ...(hasMore ? [{ title: "Meses anteriores", a: "r.otro", v: String(page + 1) }] : []),
-      { title: T.back, a: "m.resumen" },
+      { title: T.back, a: "r.periodos" },
     ],
   );
 });
@@ -94,35 +102,29 @@ on(
       listRequestsForUser(ctx.user, { taxpayerId: tp.id, view: "activas" }, 50),
     ]);
     const period = data.periods.find((p) => p.key === key)!;
-    const billed =
-      period.totalCents === null
-        ? "Información incompleta: el estudio no cargó todos los comprobantes de este período."
-        : `${formatARS(period.totalCents)} en ${period.invoiceCount} ${period.invoiceCount === 1 ? "comprobante" : "comprobantes"}${
-            period.coverage === "PARCIAL" ? " (datos parciales)" : ""
-          }`;
+    const label = key === "anual" ? `año ${period.from.slice(0, 4)}` : monthName(period.from.slice(0, 7));
     const next = debt.upcoming[0];
     const lines = [
-      `Resumen de ${tp.name}`,
-      `Facturación del ${formatDateAR(period.from)} al ${formatDateAR(period.to)}: ${billed}`,
-      marginLine(data.margin),
+      `Mi resumen de ${tp.name} · ${label}`,
+      `Del ${formatDateAR(period.from)} al ${formatDateAR(period.to)}`,
+      billingHeadline(period),
+      billingDetail(period, data.coverage),
       `Próximo vencimiento: ${
         next
           ? `${next.concept}, ${formatDateAR(next.dueDate)}${next.amountCents === null ? "" : ` — ${formatARS(next.amountCents)}`}`
           : debt.state === "SIN_DATOS"
-            ? "el estudio todavía no cargó vencimientos"
-            : "sin registros"
+            ? DUE_NO_DATA
+            : "no hay vencimientos pendientes informados."
       }`,
       `Solicitudes abiertas: ${open.length}`,
-      data.coverage
-        ? `Datos ${data.coverage.complete ? "completos" : "parciales"} · ${data.coverage.source} · actualizado ${formatDateTimeAR(data.coverage.updatedAt)}`
-        : "El estudio todavía no cargó la facturación de este contribuyente.",
+      "Tu categoría se evalúa con otro período (12 meses): la ves en Categoría y límites.",
     ];
     ctx.say(lines.join("\n"));
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
+      { title: "Cambiar período", desc: "Otro mes o el año", a: "r.periodos" },
       { title: "Ver movimientos", desc: "Comprobantes de este período", a: "r.mov", v: `${period.from}|${period.to}` },
       { title: "Ver vencimientos", a: "d.prox" },
-      // Sin "Consultar al estudio": ya está en el menú principal (Hablar con el estudio), pedido del testing.
-      { title: "Cambiar período", a: "m.resumen" },
+      { title: "Categoría y límites", a: "m.cat" },
       { title: T.menu, a: "menu" },
     ]);
   },
@@ -146,7 +148,7 @@ on(
             .join("\n")}\nLista completa en la web: ${ctx.origin}/dashboard/movimientos?c=${tp.id}&desde=${from}&hasta=${to}`,
     );
     ctx.buttons("¿Algo más?", [
-      { title: "Cambiar período", a: "m.resumen" },
+      { title: "Cambiar período", a: "r.periodos" },
       { title: T.menu, a: "menu" },
     ]);
   },
@@ -157,40 +159,59 @@ on(
 
 on(
   "m.cat",
-  async (ctx) => {
+  async (ctx, v) => {
     const tp = await needTaxpayer(ctx, "m.cat");
     if (!tp) return;
-    const data = await getDashboardData(tp, todayAR());
+    // Sin mes: hoy. Con mes (consulta histórica): categoría y tope vigentes al cierre de ese mes.
+    const cut = v && /^\d{4}-\d{2}$/.test(v) ? resolveCutDate(v) : todayAR();
+    const data = await getDashboardData(tp, cut);
     const rolling = data.periods.find((p) => p.key === "movil12")!;
     const m = data.margin;
     const padron = await getPadronView(tp.studyId, tp.cuit);
     const lines = [
-      `Categoría y límites de ${tp.name}`,
+      `Categoría y límites de ${tp.name}${cut === todayAR() ? "" : ` al ${formatDateAR(cut)}`}`,
       ...padronLines(padron).map((l) => `ARCA · ${l}`),
-      `Categoría registrada: ${data.category.code ?? "sin cargar"}${data.category.since ? ` (desde el ${formatDateAR(data.category.since)})` : ""}`,
-      `Período utilizado: ${formatDateAR(rolling.from)} al ${formatDateAR(rolling.to)}`,
-      `Ingresos computables: ${rolling.totalCents === null ? "información incompleta" : formatARS(rolling.totalCents)}`,
-      m.available ? `Límite de la categoría ${m.categoryCode} (${m.scaleName}${m.scaleStatus === "DEMO" ? ", ficticia" : ""}): ${formatARS(m.limitCents)}` : "",
+      `Categoría registrada por el estudio: ${data.category.code ?? CATEGORY_NOT_SET}${data.category.since ? ` (desde el ${formatDateAR(data.category.since)})` : ""}`,
+      ...evaluationLines(rolling, tp.startDate, todayAR()),
+      `Ingresos del período: ${
+        rolling.totalCents === null
+          ? "no hay información disponible"
+          : `${formatARS(rolling.totalCents)}${rolling.coverage === "PARCIAL" ? " (parcial: falta información de una parte del período)" : ""}`
+      }`,
+      m.available ? `Tope de la categoría ${m.categoryCode} (${m.scaleName}${m.scaleStatus === "DEMO" ? ", ficticia" : ""}): ${formatARS(m.limitCents)}` : "",
       m.available
         ? `${limitHeadline(m)} (${percent(m.percentTenths)} del límite)${m.note ? ` ${m.note}` : ""}`
-        : `Hasta el límite de tu categoría: no se puede calcular (${m.reason})`,
+        : `Hasta el límite de tu categoría: no se puede calcular. ${m.reason}`,
       m.available && m.topCode && m.topLimitCents !== null && m.topCode !== m.categoryCode
         ? `Máximo del monotributo (categoría ${m.topCode}): ${formatARS(m.topLimitCents)}`
         : "",
-      data.coverage
-        ? `Datos ${data.coverage.complete ? "completos" : "parciales"} · actualizado ${formatDateTimeAR(data.coverage.updatedAt)}`
-        : "Sin datos de facturación cargados.",
-      "Es una referencia por ingresos: no reemplaza la recategorización oficial.",
+      "Es una referencia por ingresos: la recategorización oficial es semestral (enero y julio) y la define el estudio.",
     ].filter(Boolean);
     ctx.say(lines.join("\n"));
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
       { title: "Ver detalle", desc: "Escala aplicada y categoría orientativa", a: "k.detalle" },
       { title: "Simular un importe", desc: "Cuánto te quedaría hasta el límite", a: "k.simular" },
+      { title: "Ver otra fecha", desc: "Categoría y tope de un mes anterior", a: "k.meses", v: "0" },
       padron.last?.status === PADRON_STATUS.PENDIENTE
         ? { title: "Reintentar en ARCA", desc: "Volver a consultar tu inscripción", a: "k.arca" }
         : { title: "Actualizar desde ARCA", desc: "Consultar tu inscripción de nuevo", a: "k.arca" },
       { title: "Consultar mi categoría", desc: "Mandar una consulta al estudio", a: "s.nueva", v: "crear|CATEGORIA" },
       { title: T.menu, a: "menu" },
+    ]);
+  },
+  { readOnly: true },
+);
+
+on(
+  "k.meses",
+  async (ctx, v) => {
+    const page = Number(v ?? 0);
+    const months = Array.from({ length: 23 }, (_, i) => ymOffset(-(i + 1)));
+    const { slice, hasMore } = paginate(months, page);
+    ctx.list("¿A qué mes querés ver tu categoría?", "Elegir mes", [
+      ...slice.map((ym) => ({ title: monthName(ym), a: "m.cat", v: ym })),
+      ...(hasMore ? [{ title: "Meses anteriores", a: "k.meses", v: String(page + 1) }] : []),
+      { title: T.back, a: "m.cat" },
     ]);
   },
   { readOnly: true },
@@ -316,7 +337,7 @@ on(
     const d = await getDebtSummary(tp.id);
     ctx.say(
       d.state === "SIN_DATOS"
-        ? `El estudio todavía no cargó información de vencimientos de ${tp.name}. Que no haya datos no significa que no haya vencimientos.`
+        ? `Todavía no hay vencimientos informados para ${tp.name}. Que no figure ninguno no significa que no haya: consultá tu próximo vencimiento con el estudio.`
         : d.upcoming.length === 0
           ? `${tp.name}: sin registros de próximos vencimientos.`
           : `Próximos vencimientos de ${tp.name}:\n${d.upcoming
