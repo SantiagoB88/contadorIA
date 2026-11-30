@@ -17,6 +17,7 @@ import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { getInvoiceProvider, type IssueResult } from "@/providers/invoice";
 import { wsfeFor } from "@/providers/arca/wsfe-setup";
 import { arcaAuthorizedMessage, emitWithArca, PENDING_MESSAGE, verifyPendingInvoice } from "./arca-emit";
+import { consumerIdProblem } from "./consumer-threshold";
 
 // Facturador propio. Todo el cálculo y las reglas viven acá; las pantallas solo muestran.
 // Sin dependencias de Next, para poder probarlo con `npm run verify`.
@@ -160,6 +161,8 @@ async function validateDraft(
   const totalCents = items.reduce((acc, it) => acc + it.subtotalCents, 0n);
   if (!e.items && Object.keys(e).every((k) => !k.startsWith("item-")) && totalCents <= 0n) e.items = "El total tiene que ser mayor a cero.";
   if (totalCents > MAX_TOTAL_CENTS) e.items = "El total es demasiado alto para un comprobante.";
+  const idProblem = recipient ? consumerIdProblem(recipient.docType, totalCents) : null;
+  if (idProblem) e[input.recipientMode === "existente" ? "recipientId" : "docType"] = idProblem;
 
   if (Object.keys(e).length > 0 || !recipient) return { ok: false, fieldErrors: e };
   return { ok: true, data: { issueDate: input.issueDate, recipient, saveRecipient: input.saveRecipient, alias, items, totalCents } };
@@ -458,6 +461,9 @@ export async function emitInvoice(
   if (invoice.items.length === 0 || invoice.amountCents <= 0n) {
     return { ok: false, message: "No se puede emitir: el borrador no tiene conceptos válidos." };
   }
+  // Borradores guardados antes de la regla: se controla también al emitir.
+  const idProblem = consumerIdProblem(invoice.recipientDocType, invoice.amountCents);
+  if (idProblem) return { ok: false, message: `No se puede emitir: ${idProblem} Editá el borrador.` };
 
   // 1. Registrar el intento ANTES de llamar al proveedor (si el proceso se corta, queda para reconciliar).
   let attemptId: string;

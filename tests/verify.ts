@@ -501,6 +501,22 @@ async function main() {
     const copy = await duplicateAsDraft(clienteA, id3);
     assert.equal(copy.ok, true);
   });
+  await check("consumidor final: desde $10.000.000 hay que identificarlo (al guardar y al emitir)", async () => {
+    const cf = { docType: "SIN_IDENTIFICAR", docNumber: "", taxCondition: "CONSUMIDOR_FINAL", recipientName: "Consumidor Final", saveRecipient: false };
+    const big = await saveDraft(clienteA, ana.id, draftInput({ ...cf, items: [{ description: "Obra grande", quantity: "1", unitPrice: "10000000" }] }));
+    assert.ok(!big.ok && /Desde \$\s?10\.000\.000,00 ARCA exige identificar al consumidor final/.test(big.fieldErrors?.docType ?? ""), JSON.stringify(big));
+    const small = await saveDraft(clienteA, ana.id, draftInput({ ...cf, items: [{ description: "Obra chica", quantity: "1", unitPrice: "9999999,99" }] }));
+    assert.ok(small.ok);
+    const withDni = await saveDraft(clienteA, ana.id, draftInput({ ...cf, docType: "DNI", docNumber: "30123456", items: [{ description: "Obra grande", quantity: "1", unitPrice: "10000000" }] }));
+    assert.ok(withDni.ok);
+    // Un borrador viejo (guardado antes de la regla) tampoco se emite.
+    const smallId = (small as { invoiceId: string }).invoiceId;
+    await prisma.invoice.update({ where: { id: smallId }, data: { amountCents: 10_000_000_00n } });
+    const emitted = await emitInvoice(clienteA, smallId, `cf-${Date.now()}`, false);
+    assert.ok(!emitted.ok && /identificar al consumidor final/.test(emitted.message));
+    await deleteDraft(clienteA, smallId);
+    await deleteDraft(clienteA, (withDni as { invoiceId: string }).invoiceId);
+  });
   await check("solo se editan y eliminan borradores", async () => {
     assert.equal((await saveDraft(clienteA, ana.id, draftInput(), draftId)).ok, false);
     assert.equal((await deleteDraft(clienteA, draftId)).ok, false);
