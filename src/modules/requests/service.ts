@@ -512,7 +512,24 @@ export async function countWaitingForClient(user: CurrentUser) {
   });
 }
 
-export type InboxFilter = { status?: string; assigned?: string; taxpayerId?: string };
+export type InboxFilter = { status?: string; assigned?: string; taxpayerId?: string; q?: string; page?: number };
+export const INBOX_PAGE_SIZE = 50;
+
+/** Búsqueda de la bandeja: número (S-XXXXXX), CUIT (con o sin guiones), asunto, contribuyente o quién la creó. */
+function inboxSearch(raw: string | undefined) {
+  const q = (raw ?? "").trim().slice(0, 80);
+  if (!q) return {};
+  const code = q.match(/^s-([a-z0-9]{4,6})$/i);
+  if (code) return { id: { endsWith: code[1].toLowerCase() } };
+  const digits = q.replace(/[\s.-]/g, "");
+  const or: object[] = [
+    { subject: { contains: q } },
+    { taxpayer: { name: { contains: q } } },
+    { createdBy: { name: { contains: q } } },
+  ];
+  if (/^\d{4,11}$/.test(digits)) or.push({ taxpayer: { cuit: { contains: digits } } });
+  return { OR: or };
+}
 
 /** Bandeja del estudio con filtros y conteos para los accesos rápidos. */
 export async function listInbox(admin: CurrentUser, filter: InboxFilter) {
@@ -529,11 +546,16 @@ export async function listInbox(admin: CurrentUser, filter: InboxFilter) {
   const assignedWhere =
     filter.assigned === "mias" ? { assignedToId: admin.id } : filter.assigned === "sin" ? { assignedToId: null } : {};
 
+  const where = { ...base, ...statusWhere, ...assignedWhere, ...(filter.taxpayerId ? { taxpayerId: filter.taxpayerId } : {}), ...inboxSearch(filter.q) };
+  const total = await prisma.serviceRequest.count({ where });
+  const pages = Math.max(1, Math.ceil(total / INBOX_PAGE_SIZE));
+  const page = Math.min(Math.max(1, Math.floor(filter.page ?? 1) || 1), pages);
   const [rows, counts] = await Promise.all([
     prisma.serviceRequest.findMany({
-      where: { ...base, ...statusWhere, ...assignedWhere, ...(filter.taxpayerId ? { taxpayerId: filter.taxpayerId } : {}) },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: 200,
+      where,
+      orderBy: [{ lastActivityAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * INBOX_PAGE_SIZE,
+      take: INBOX_PAGE_SIZE,
       select: requestListSelect,
     }),
     Promise.all([
@@ -544,7 +566,7 @@ export async function listInbox(admin: CurrentUser, filter: InboxFilter) {
     ]),
   ]);
   const [activeCount, unassigned, mine, fresh] = counts;
-  return { rows, counts: { active: activeCount, unassigned, mine, fresh } };
+  return { rows, total, page, pages, counts: { active: activeCount, unassigned, mine, fresh } };
 }
 
 /** Personas del estudio a las que se puede asignar una solicitud. */

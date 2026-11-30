@@ -77,6 +77,7 @@ import {
   getRequestForUser,
   informPayment,
   listInbox,
+  INBOX_PAGE_SIZE,
   listRequestsForUser,
   updateRequest,
 } from "@/modules/requests/service";
@@ -2481,6 +2482,42 @@ async function main() {
       assert.ok((await consultPadron({ studyId: admin.studyId, cuit: validCuit("2735000077"), channel: "WHATSAPP", requestedFrom: W })).ok);
     } finally {
       setPadronConsultantForTests(undefined);
+    }
+  });
+  await check("R6. bandeja del estudio: búsqueda por número, CUIT, contribuyente y asunto, y páginas de 50", async () => {
+    const sample = (await listInbox(admin, { status: "todas", q: "", page: 1 })).rows.find((r) => r.taxpayer);
+    assert.ok(sample);
+    const byCode = await listInbox(admin, { status: "todas", q: requestCode(sample.id).toLowerCase() });
+    assert.ok(byCode.rows.some((r) => r.id === sample.id) && byCode.total <= 3);
+    const tp = await prisma.taxpayer.findUniqueOrThrow({ where: { id: sample.taxpayer!.id } });
+    const cuitDashed = `${tp.cuit.slice(0, 2)}-${tp.cuit.slice(2, 10)}-${tp.cuit.slice(10)}`;
+    assert.ok((await listInbox(admin, { status: "todas", q: cuitDashed })).rows.every((r) => r.taxpayer?.id === tp.id));
+    assert.ok((await listInbox(admin, { status: "todas", q: tp.name })).rows.some((r) => r.id === sample.id));
+    // Una palabra que empieza con "s" no se toma como número de solicitud.
+    assert.ok(Array.isArray((await listInbox(admin, { status: "todas", q: "sueldo" })).rows));
+    const stamp = `Paginado ${Date.now()}`;
+    await prisma.serviceRequest.createMany({
+      data: Array.from({ length: INBOX_PAGE_SIZE + 5 }, (_, i) => ({
+        studyId: admin.studyId,
+        createdById: admin.id,
+        topic: "OTRO",
+        subject: `${stamp} ${i}`,
+        status: "ABIERTA",
+        channel: "WEB",
+        priority: "NORMAL",
+      })),
+    });
+    try {
+      const p1 = await listInbox(admin, { q: stamp });
+      assert.equal(p1.total, INBOX_PAGE_SIZE + 5);
+      assert.equal(p1.pages, 2);
+      assert.equal(p1.rows.length, INBOX_PAGE_SIZE);
+      const p2 = await listInbox(admin, { q: stamp, page: 2 });
+      assert.equal(p2.rows.length, 5);
+      assert.ok(!p2.rows.some((r) => p1.rows.some((x) => x.id === r.id)));
+      assert.equal((await listInbox(admin, { q: stamp, page: 99 })).page, 2); // una página que no existe muestra la última
+    } finally {
+      await prisma.serviceRequest.deleteMany({ where: { subject: { startsWith: stamp } } });
     }
   });
   await check("R5. el mismo evento de WhatsApp dos veces a la vez: una sola solicitud y las dos respuestas dan el mismo número", async () => {

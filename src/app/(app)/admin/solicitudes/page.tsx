@@ -44,9 +44,16 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
   const status = STATUS_FILTERS.some((s) => s.key === first(sp.estado)) ? first(sp.estado)! : "activas";
   const assigned = ASSIGNED_FILTERS.some((a) => a.key === first(sp.asignado)) ? first(sp.asignado)! : "todas";
 
-  const { rows, counts } = await listInbox(admin, { status, assigned });
-  const href = (over: { estado?: string; asignado?: string }) =>
-    `/admin/solicitudes?estado=${over.estado ?? status}&asignado=${over.asignado ?? assigned}`;
+  const q = (first(sp.q) ?? "").trim().slice(0, 80);
+  const requestedPage = Number.parseInt(first(sp.pagina) ?? "1", 10) || 1;
+
+  const { rows, counts, total, page, pages } = await listInbox(admin, { status, assigned, q, page: requestedPage });
+  const href = (over: { estado?: string; asignado?: string; pagina?: number }) => {
+    const params = new URLSearchParams({ estado: over.estado ?? status, asignado: over.asignado ?? assigned });
+    if (q) params.set("q", q);
+    if (over.pagina && over.pagina > 1) params.set("pagina", String(over.pagina));
+    return `/admin/solicitudes?${params.toString()}`;
+  };
 
   return (
     <div className="space-y-6">
@@ -56,6 +63,31 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       />
 
       <div className="space-y-3">
+        {/* Búsqueda por GET: queda en la dirección y se combina con los filtros (no es una Server Action). */}
+        <form method="get" action="/admin/solicitudes" role="search" className="flex flex-wrap gap-2">
+          <input type="hidden" name="estado" value={status} />
+          <input type="hidden" name="asignado" value={assigned} />
+          <label htmlFor="buscar-solicitud" className="sr-only">
+            Buscar solicitudes
+          </label>
+          <input
+            id="buscar-solicitud"
+            name="q"
+            type="search"
+            defaultValue={q}
+            maxLength={80}
+            placeholder="Buscar por número (S-…), CUIT, contribuyente o asunto"
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-md"
+          />
+          <button type="submit" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
+            Buscar
+          </button>
+          {q && (
+            <Link href={`/admin/solicitudes?estado=${status}&asignado=${assigned}`} className="self-center text-sm font-medium text-brand-700 hover:underline">
+              Limpiar
+            </Link>
+          )}
+        </form>
         <nav aria-label="Filtrar por estado" className="flex flex-wrap gap-2">
           {STATUS_FILTERS.map((s) => (
             <Chip key={s.key} href={href({ estado: s.key })} active={status === s.key}>
@@ -75,7 +107,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       </div>
 
       {rows.length === 0 ? (
-        <EmptyState title="No hay solicitudes con este filtro" />
+        <EmptyState title={q ? `No hay solicitudes que coincidan con “${q}” en este filtro` : "No hay solicitudes con este filtro"} />
       ) : (
         <Card className="p-0">
           <ul className="divide-y divide-slate-100 sm:hidden">
@@ -134,6 +166,29 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
             </table>
           </div>
         </Card>
+      )}
+
+      {total > 0 && (
+        <nav aria-label="Páginas" className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+          <span>
+            {total === 1 ? "1 solicitud" : `${total} solicitudes`}
+            {pages > 1 && ` · página ${page} de ${pages}`}
+          </span>
+          {pages > 1 && (
+            <span className="flex gap-2">
+              {page > 1 && (
+                <Link href={href({ pagina: page - 1 })} className="rounded-lg px-3 py-1.5 font-medium text-brand-700 ring-1 ring-slate-300 hover:bg-slate-50">
+                  ← Anteriores
+                </Link>
+              )}
+              {page < pages && (
+                <Link href={href({ pagina: page + 1 })} className="rounded-lg px-3 py-1.5 font-medium text-brand-700 ring-1 ring-slate-300 hover:bg-slate-50">
+                  Siguientes →
+                </Link>
+              )}
+            </span>
+          )}
+        </nav>
       )}
     </div>
   );
