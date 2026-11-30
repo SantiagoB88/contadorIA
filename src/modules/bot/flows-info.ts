@@ -10,6 +10,7 @@ import { paginate, type Ctx } from "./core";
 import { monthName, T } from "./copy";
 import { evaluationLines, limitHeadline, limitPeriod, limitText } from "@/modules/dashboard/limit-text";
 import { actions, on, textSteps } from "./registry";
+import { docRequestRows } from "./flows-ops";
 import { billingDetail, billingHeadline, CATEGORY_NOT_SET, DUE_NO_DATA } from "@/modules/dashboard/period-text";
 import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 
@@ -383,9 +384,9 @@ on("m.docs", async (ctx) => {
   const tp = await needTaxpayer(ctx, "m.docs");
   if (!tp) return;
   ctx.list(`Documentos de ${tp.name}. ¿Qué necesitás?`, "Ver opciones", [
-    { title: "Ver mis documentos", a: "doc.ver" },
+    ...docRequestRows(),
+    { title: "Ver mis documentos", desc: "Los que compartió el estudio", a: "doc.ver" },
     { title: "Enviar documentación", desc: "Foto o PDF", a: "doc.enviar" },
-    { title: "Solicitar un documento", desc: "Lo prepara el estudio", a: "doc.pedir" },
     { title: T.menu, a: "menu" },
   ]);
 });
@@ -399,7 +400,7 @@ on(
     if (docs.length === 0) {
       ctx.say(`${tp.name} no tiene documentos compartidos todavía.`);
       ctx.buttons("¿Algo más?", [
-        { title: "Pedir un documento", a: "doc.pedir" },
+        { title: "Pedir un documento", a: "m.docs" },
         { title: T.menu, a: "menu" },
       ]);
       return;

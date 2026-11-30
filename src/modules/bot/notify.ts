@@ -160,3 +160,56 @@ export async function notifyAccessReviewed(
 }
 
 export { requestCode };
+
+export type RetryResult = { ok: boolean; message: string };
+
+/**
+ * Reintenta un aviso por WhatsApp que falló (por ejemplo, el PDF que adjuntó el estudio). Reusa la misma fila y la
+ * misma solicitud: nunca crea otro pedido. Solo el estudio de la solicitud, solo al número que sigue vinculado a quien
+ * la creó y solo archivos que siguen compartidos con el cliente.
+ */
+export async function retryNotice(
+  staff: { id: string; studyId: string; role: string },
+  outboundId: string,
+  loadBytes: (doc: { storageKey: string; sha256: string }) => Promise<Uint8Array | null>,
+  transport?: MessagingTransport,
+): Promise<RetryResult> {
+  if (staff.role !== "ADMIN") return { ok: false, message: "Solo el estudio puede reintentar envíos." };
+  const row = await prisma.outboundMessage.findUnique({ where: { id: outboundId } });
+  const request = row?.requestId
+    ? await prisma.serviceRequest.findUnique({ where: { id: row.requestId }, select: { id: true, subject: true, studyId: true, createdById: true, taxpayerId: true } })
+    : null;
+  if (!row || !request || request.studyId !== staff.studyId) return { ok: false, message: "No encontramos ese envío." };
+  if (row.status === "ENVIADO" || row.status === "SIMULADO") return { ok: true, message: "Ese envío ya se había entregado." };
+  const link = await prisma.channelLink.findFirst({ where: { userId: request.createdById, address: row.address, status: "ACTIVO" } });
+  if (!link) return { ok: false, message: "El cliente ya no tiene ese WhatsApp vinculado: no se reenvía." };
+  const t = transport ?? noticeTransport(row.address);
+  const payload = row.payload ? (JSON.parse(row.payload) as { kind?: string; documentId?: string }) : null;
+  let result: { status: string; providerId?: string | null; error?: string | null };
+  if (payload?.kind === "document" && payload.documentId) {
+    const doc = await prisma.document.findFirst({ where: { id: payload.documentId, taxpayerId: request.taxpayerId ?? "-", visibility: "CLIENTE" } });
+    if (!doc) return { ok: false, message: "El archivo ya no está compartido con el cliente." };
+    const bytes = await loadBytes(doc);
+    if (!bytes) return { ok: false, message: "No encontramos el archivo guardado." };
+    result = t.sendDocument
+      ? await t.sendDocument(row.address, { bytes, fileName: doc.fileName, mimeType: doc.mimeType, caption: `${requestCode(request.id)} · ${request.subject}` })
+      : { status: "PENDIENTE", error: "Este canal no puede mandar archivos." };
+  } else {
+    result = await t.send(row.address, textMessage(row.body));
+  }
+  await prisma.outboundMessage.update({
+    where: { id: row.id },
+    data: {
+      status: result.status,
+      providerId: result.providerId ?? null,
+      error: result.error ?? null,
+      attempts: { increment: 1 },
+      sentAt: result.status === "ENVIADO" || result.status === "SIMULADO" ? new Date() : null,
+    },
+  });
+  await prisma.auditEvent.create({
+    data: { studyId: staff.studyId, actorId: staff.id, action: "WHATSAPP_RETRY", entity: "OutboundMessage", entityId: row.id, detail: `${requestCode(request.id)} → ${result.status}` },
+  });
+  const delivered = result.status === "ENVIADO" || result.status === "SIMULADO";
+  return { ok: delivered, message: delivered ? "Listo: se volvió a enviar." : `No se pudo enviar: ${result.error ?? "WhatsApp no lo aceptó"}.` };
+}

@@ -10,6 +10,8 @@ import { getOrigin } from "@/lib/origin";
 import { readUploads } from "@/lib/uploads";
 import type { FormState } from "@/modules/admin/actions";
 import { addMessage, createRequest, informPayment, updateRequest } from "./service";
+import { retryNotice } from "@/modules/bot/notify";
+import { readDocumentBytes } from "@/modules/documents/service";
 
 const str = (formData: FormData, key: string) => String(formData.get(key) ?? "");
 
@@ -73,3 +75,12 @@ export const createRequestAction = demoAction(createRequestActionAccion);
 export const replyAction = demoAction(replyActionAccion);
 export const updateRequestAction = demoAction(updateRequestActionAccion);
 export const informPaymentAction = demoAction(informPaymentActionAccion);
+
+/** El estudio reintenta un aviso o un PDF que no llegó por WhatsApp (misma solicitud, sin crear otra). */
+async function retryNoticeActionAccion(_prev: FormState, formData: FormData): Promise<FormState> {
+  const admin = await requireAdmin();
+  const result = await retryNotice(admin, str(formData, "outboundId"), readDocumentBytes);
+  refresh(str(formData, "requestId"));
+  return { ok: result.ok, message: result.message };
+}
+export const retryNoticeAction = demoAction(retryNoticeActionAccion);

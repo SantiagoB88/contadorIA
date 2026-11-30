@@ -1,6 +1,7 @@
 import { formatARS, parseAmountToCents } from "@/lib/money";
 import { addDaysYmd, formatDateAR, todayAR } from "@/lib/dates";
-import { CHANNEL } from "@/lib/constants";
+import { CHANNEL, SR_STATUS, SR_STATUS_LABEL } from "@/lib/constants";
+import { prisma } from "@/lib/db";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { getDebtSummary } from "@/modules/fiscal/obligations";
 import { createRequest, informPayment, listRequestsForUser } from "@/modules/requests/service";
@@ -299,117 +300,102 @@ on("doc.nueva", async (ctx) => {
   return startRequest(ctx, "DOCUMENTACION", "Envío documentación", tp.id);
 });
 
-// ───────────── Solicitar un documento ─────────────
+// ───────────── Pedir un documento ─────────────
+// Cuatro opciones visibles en el menú Documentos. Las tres primeras crean la solicitud con un toque (sin "¿Lo pedimos?")
+// y devuelven el número; "Otro documento" pide antes una breve descripción. Después se puede agregar un comentario.
+// "Resumen de facturación" salió de este menú (está en Mi resumen) y "Declaración o formulario" se pide por "Otro
+// documento": los pedidos históricos de esos tipos se conservan tal cual (son solicitudes comunes).
 
-// title: lo que se ve en la lista de WhatsApp (hasta 24 caracteres, si no se corta); label: el nombre completo.
-const CATALOG: Record<string, { title: string; label: string; periodic: boolean }> = {
-  constancia: { title: "Constancia inscripción", label: "Constancia de inscripción", periodic: false },
-  cuota: { title: "Pago de la cuota", label: "Comprobante de pago de la cuota", periodic: true },
-  recategorizacion: { title: "Recategorización", label: "Constancia de recategorización", periodic: false },
-  declaracion: { title: "Declaración o formulario", label: "Declaración o formulario", periodic: true },
-  facturacion: { title: "Resumen de facturación", label: "Resumen de facturación", periodic: true },
+// title: lo que se ve en la lista de WhatsApp (hasta 24 caracteres); label: el nombre completo.
+export const DOC_CATALOG: Record<string, { title: string; label: string }> = {
+  constancia: { title: "Constancia inscripción", label: "Constancia de inscripción" },
+  cuota: { title: "Comprobante de cuota", label: "Comprobante de pago de la cuota" },
+  recategorizacion: { title: "Recategorización", label: "Constancia de recategorización" },
 };
-type DocAsk = { taxpayerId: string; key: string; period?: string; note?: string; lastPrompt?: string };
-const ask = (ctx: Ctx) => ctx.conv.data as unknown as DocAsk;
+const docSubject = (label: string) => `Pido: ${label}`;
 
-on("doc.pedir", async (ctx) => {
-  const tp = await activeTaxpayer(ctx);
-  if (!tp) return chooseTaxpayer(ctx, "doc.pedir");
-  ctx.list("¿Qué documento necesitás? Lo prepara el estudio y te lo comparte.", "Elegir documento", [
-    ...Object.entries(CATALOG).map(([k, c]) => ({ title: c.title, ...(c.title !== c.label ? { desc: c.label } : {}), a: "doc.pedir.sel", v: k })),
-    { title: "Otro documento", desc: "Contalo en un mensaje", a: "doc.pedir.otro" },
-    { title: T.back, a: "m.docs" },
-  ]);
-});
-on("doc.pedir.otro", async (ctx) => {
-  const tp = await activeTaxpayer(ctx);
-  if (!tp) return chooseTaxpayer(ctx, "doc.pedir");
-  return startRequest(ctx, "DOCUMENTACION", "Solicito un documento", tp.id);
-});
+/** Filas del menú Documentos para pedir (las usa m.docs). */
+export function docRequestRows() {
+  return [
+    ...Object.entries(DOC_CATALOG).map(([k, c]) => ({ title: c.title, desc: "Te lo pedimos al estudio", a: "doc.pedir.sel", v: k })),
+    { title: "Otro documento", desc: "Contanos cuál necesitás", a: "doc.pedir.otro" },
+  ];
+}
+
+// Botones de mensajes anteriores ("Solicitar un documento", "Pedir un documento"): llevan al menú Documentos.
+on("doc.pedir", async (ctx) => actions["m.docs"](ctx));
+
+/** Un toque: crea la solicitud para el contribuyente elegido (o devuelve la que ya está abierta para lo mismo). */
 on("doc.pedir.sel", async (ctx, key) => {
   const tp = await activeTaxpayer(ctx);
-  if (!tp || !key || !CATALOG[key]) return showMenu(ctx);
-  ctx.conv.flow = "pedido";
-  ctx.conv.step = null;
-  ctx.conv.data = { taxpayerId: tp.id, key, lastPrompt: "doc.pedir.resumen" } satisfies DocAsk;
-  if (!CATALOG[key].periodic) return showDocSummary(ctx);
-  ctx.list("¿De qué período?", "Elegir período", [
-    ...[0, -1, -2, -3].map((n) => ({ title: monthName(ymOffset(n)), a: "doc.pedir.per", v: ymOffset(n) })),
-    { title: `Año ${todayAR().slice(0, 4)}`, a: "doc.pedir.per", v: todayAR().slice(0, 4) },
-    { title: `Año ${Number(todayAR().slice(0, 4)) - 1}`, a: "doc.pedir.per", v: String(Number(todayAR().slice(0, 4)) - 1) },
-    { title: T.cancel, a: "cancel" },
-  ]);
+  if (!tp) return chooseTaxpayer(ctx, "m.docs");
+  const item = key ? DOC_CATALOG[key] : undefined;
+  if (!item) return showMenu(ctx);
+  return createDocRequest(ctx, tp.id, tp.name, item.label, `Necesito: ${item.label}.`);
 });
-on("doc.pedir.per", async (ctx, v) => {
-  if (ctx.conv.flow !== "pedido" || !v || !/^\d{4}(-\d{2})?$/.test(v)) return showMenu(ctx);
-  ask(ctx).period = v;
-  return showDocSummary(ctx);
-});
-const periodText = (p?: string) => (!p ? "" : p.length === 4 ? `año ${p}` : monthName(p));
 
-async function showDocSummary(ctx: Ctx) {
-  const a = ask(ctx);
-  if (ctx.conv.flow !== "pedido" || !CATALOG[a.key]) return showMenu(ctx);
-  const tp = await getAuthorizedTaxpayer(ctx.user, a.taxpayerId);
-  ctx.say(`Vas a pedirle al estudio:\n• ${CATALOG[a.key].label}${a.period ? ` (${periodText(a.period)})` : ""}\n• Contribuyente: ${tp?.name ?? "—"}${a.note ? `\n• Comentario: ${a.note}` : ""}`);
-  ctx.buttons("¿Lo pedimos?", [
-    { title: "Pedir documento", a: "doc.pedir.ok" },
-    { title: a.note ? "Cambiar comentario" : "Agregar comentario", a: "doc.pedir.nota" },
-    { title: T.cancel, a: "cancel" },
-  ]);
-}
-on("doc.pedir.nota", async (ctx) => {
-  if (ctx.conv.flow !== "pedido") return showMenu(ctx);
-  ctx.buttons("Escribí el comentario para el estudio.", [{ title: "Sin comentario", a: "doc.pedir.resumen" }]);
-  ctx.expect("doc.pedir.nota");
-});
-on("doc.pedir.resumen", async (ctx) => showDocSummary(ctx));
-textSteps["doc.pedir.nota"] = async (ctx, text) => {
-  const note = text.trim();
-  if (note.length < 2 || note.length > 1000) {
-    ctx.say("El comentario tiene que tener entre 2 y 1.000 caracteres.");
-    ctx.expect("doc.pedir.nota");
-    return;
-  }
-  ask(ctx).note = note;
-  ctx.conv.step = null;
-  return showDocSummary(ctx);
-};
-on("doc.pedir.ok", async (ctx) => {
-  const a = ask(ctx);
-  if (ctx.conv.flow !== "pedido" || !CATALOG[a.key]) return showMenu(ctx);
-  if (!(await getAuthorizedTaxpayer(ctx.user, a.taxpayerId))) {
-    ctx.resetFlow();
-    ctx.say(T.noLongerAccess);
-    return showMenu(ctx);
-  }
-  const what = `${CATALOG[a.key].label}${a.period ? ` (${periodText(a.period)})` : ""}`;
-  const result = await createRequest(
-    ctx.user,
-    {
-      taxpayerId: a.taxpayerId,
-      topic: "DOCUMENTACION",
-      subject: clip(`Pido: ${what}`, 120),
-      body: `Necesito: ${what}.${a.note ? `\n${a.note}` : ""}`,
-      channel: CHANNEL.WHATSAPP,
-      externalRef: `WA:${ctx.eventRef}`,
-    },
-    [],
-    ctx.origin,
-  );
+async function createDocRequest(ctx: Ctx, taxpayerId: string, taxpayerName: string, label: string, body: string) {
   ctx.resetFlow();
-  if (!result.ok) {
-    ctx.say(`No pudimos enviar el pedido: ${result.message}`);
-    ctx.buttons("¿Qué hacemos?", [
-      { title: "Documentos", a: "m.docs" },
+  // Ya hay una abierta para lo mismo y este contribuyente: no se duplica (por ejemplo, si se toca dos veces).
+  const open = await prisma.serviceRequest.findFirst({
+    where: { taxpayerId, createdById: ctx.user.id, subject: docSubject(label), status: { not: SR_STATUS.RESUELTA } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (open) {
+    ctx.say(`Ya pediste ${label} para ${taxpayerName}: es la solicitud ${requestCode(open.id)} (${SR_STATUS_LABEL[open.status] ?? open.status}). Te avisamos por acá cuando el estudio la adjunte.`);
+  } else {
+    const result = await createRequest(
+      ctx.user,
+      { taxpayerId, topic: "DOCUMENTACION", subject: clip(docSubject(label), 120), body, channel: CHANNEL.WHATSAPP, externalRef: `WA:${ctx.eventRef}` },
+      [],
+      ctx.origin,
+    );
+    if (!result.ok) {
+      ctx.say(`No pudimos enviar el pedido: ${result.message}`);
+      ctx.buttons("¿Qué hacemos?", [
+        { title: "Documentos", a: "m.docs" },
+        { title: T.menu, a: "menu" },
+      ]);
+      return;
+    }
+    ctx.say(`Listo: pedimos ${label} para ${taxpayerName}.\nNúmero de solicitud: ${requestCode(result.requestId)}.\nCuando el estudio la adjunte, te llega el PDF a este chat.`);
+    ctx.buttons("¿Algo más?", [
+      { title: "Agregar comentario", a: "s.msg", v: result.requestId },
+      { title: "Ver la solicitud", a: "s.ver", v: result.requestId },
       { title: T.menu, a: "menu" },
     ]);
     return;
   }
-  ctx.say(T.requestSent(requestCode(result.requestId)));
   ctx.buttons("¿Algo más?", [
-    { title: "Ver la solicitud", a: "s.ver", v: result.requestId },
+    { title: "Agregar comentario", a: "s.msg", v: open.id },
+    { title: "Ver la solicitud", a: "s.ver", v: open.id },
     { title: T.menu, a: "menu" },
   ]);
+}
+
+/** Otro documento: primero una breve descripción, después se crea la solicitud. */
+on("doc.pedir.otro", async (ctx) => {
+  const tp = await activeTaxpayer(ctx);
+  if (!tp) return chooseTaxpayer(ctx, "m.docs");
+  ctx.conv.flow = "pedido";
+  ctx.conv.data = { taxpayerId: tp.id, lastPrompt: "doc.pedir.otro" };
+  ctx.buttons(`¿Qué documento necesitás para ${tp.name}? Contalo en pocas palabras (por ejemplo: "formulario 184 de 2025").`, [{ title: T.cancel, a: "cancel" }]);
+  ctx.expect("doc.otro");
 });
+textSteps["doc.otro"] = async (ctx, text) => {
+  const what = text.trim().replace(/\s+/g, " ");
+  if (what.length < 3 || what.length > 200) {
+    ctx.say("Contalo en pocas palabras (entre 3 y 200 caracteres).");
+    ctx.expect("doc.otro");
+    return;
+  }
+  const taxpayerId = ctx.conv.data.taxpayerId as string | undefined;
+  const tp = taxpayerId ? await getAuthorizedTaxpayer(ctx.user, taxpayerId) : null;
+  if (!tp) {
+    ctx.resetFlow();
+    ctx.say(T.noLongerAccess);
+    return showMenu(ctx);
+  }
+  return createDocRequest(ctx, tp.id, tp.name, clip(what, 100), `Necesito: ${what}`);
+};
 

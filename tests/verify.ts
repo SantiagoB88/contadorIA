@@ -52,7 +52,7 @@ import { consumeBotInvite, createWebLinkCode, getActiveLink, listStudyLinks, unl
 import { simulatorTransport, type MessagingTransport } from "@/providers/messaging";
 import { buttonsMessage, choicesOf, fallbackText, listMessage, type BotMessage } from "@/modules/bot/ui";
 import { cleanupOldUploads, saveBotUpload, UPLOAD_KEEP_HOURS } from "@/modules/bot/uploads";
-import { notifyRequestReply, requestCode } from "@/modules/bot/notify";
+import { notifyRequestReply, requestCode, retryNotice } from "@/modules/bot/notify";
 import { MAX_FILE_BYTES } from "@/lib/constants";
 import { LocalFileStorage, storage, storageDir } from "@/providers/storage";
 import {
@@ -1361,17 +1361,18 @@ async function main() {
   await check("23. recorrido sin terminar: después de horas se ofrece retomarlo o descartarlo", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
     await tap(ANA_WA, "Documentos");
-    await tap(ANA_WA, "Solicitar un documento");
-    await tap(ANA_WA, "Constancia inscripción");
+    // "Otro documento" pide una breve descripción antes de crear la solicitud.
+    assert.match((await tap(ANA_WA, "Otro documento")).text, /¿Qué documento necesitás para Ana Gómez\?/);
     await prisma.botConversation.update({
       where: { channel_address: { channel: "WHATSAPP", address: ANA_WA } },
       data: { updatedAt: new Date(Date.now() - 3 * 60 * 60 * 1000) },
     });
     assert.match((await say(ANA_WA, "quiero seguir")).text, /Tenías un pedido de documento sin terminar/);
-    assert.match((await tap(ANA_WA, "Retomar")).text, /Vas a pedirle al estudio:[\s\S]*Constancia de inscripción/);
-    assert.match((await tap(ANA_WA, "Pedir documento")).text, /quedó enviada al estudio/);
-    const req = await prisma.serviceRequest.findFirstOrThrow({ where: { subject: { contains: "Constancia de inscripción" }, channel: "WHATSAPP" } });
+    assert.match((await tap(ANA_WA, "Retomar")).text, /¿Qué documento necesitás/);
+    assert.match((await say(ANA_WA, "Formulario 184 de 2025")).text, /Listo: pedimos Formulario 184 de 2025 para Ana Gómez\.\nNúmero de solicitud: S-/);
+    const req = await prisma.serviceRequest.findFirstOrThrow({ where: { subject: "Pido: Formulario 184 de 2025", channel: "WHATSAPP" } });
     assert.equal(req.topic, "DOCUMENTACION");
+    assert.match((await prisma.requestMessage.findFirstOrThrow({ where: { requestId: req.id } })).body, /Necesito: Formulario 184 de 2025/);
   });
   await check("24. hablar con el estudio: los mensajes libres van a la solicitud hasta volver al asistente", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
@@ -1922,15 +1923,25 @@ async function main() {
   await check("P1. constancia pedida por el bot → una sola solicitud del cliente → el PDF del estudio llega al mismo chat", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
     const before = await prisma.serviceRequest.count({ where: { createdById: clienteA.id } });
-    await tap(ANA_WA, "Documentos");
-    await tap(ANA_WA, "Solicitar un documento");
-    await tap(ANA_WA, "Constancia inscripción");
-    const confirm = choice(ANA_WA, "Pedir documento");
-    const sent = await send(ANA_WA, { text: confirm.title, choiceId: confirm.id });
-    assert.match(sent.text, /S-[A-Z0-9]{6}/);
+    const docsMenu = await tap(ANA_WA, "Documentos");
+    // Las cuatro opciones a la vista, sin repetir título y descripción; ya no están Resumen de facturación ni Declaración.
+    for (const t of ["[Constancia inscripción]", "[Comprobante de cuota]", "[Recategorización]", "[Otro documento]"]) assert.ok(docsMenu.text.includes(t), docsMenu.text);
+    assert.ok(!/Resumen de facturación|Declaración o formulario/.test(docsMenu.text));
+    for (const c of choicesOf(lastReplies.get(ANA_WA)!.at(-1)!)) assert.notEqual(c.title, c.description);
+    // Un toque crea la solicitud y devuelve el número (sin "¿Lo pedimos?").
+    const confirm = choice(ANA_WA, "Constancia inscripción");
+    const sent = await send(ANA_WA, { text: confirm.title, choiceId: confirm.id }, { id: "wamid.constancia-p1" });
+    assert.match(sent.text, /Listo: pedimos Constancia de inscripción para Ana Gómez\.\nNúmero de solicitud: S-[A-Z0-9]{6}/);
+    assert.ok(!/¿Lo pedimos\?/.test(sent.text));
+    // WhatsApp repite el mismo evento: se descarta.
+    assert.equal((await send(ANA_WA, { text: confirm.title, choiceId: confirm.id }, { id: "wamid.constancia-p1" })).outcome.status, "duplicado");
     // Tocar de nuevo el mismo botón no crea otra.
     const again = await send(ANA_WA, { text: confirm.title, choiceId: confirm.id });
     assert.match(again.text, /ya no está vigente/);
+    // Pedirla otra vez desde el menú devuelve la misma solicitud abierta.
+    await say(ANA_WA, "menu");
+    await tap(ANA_WA, "Documentos");
+    assert.match((await tap(ANA_WA, "Constancia inscripción")).text, /Ya pediste Constancia de inscripción para Ana Gómez: es la solicitud S-/);
     assert.equal(await prisma.serviceRequest.count({ where: { createdById: clienteA.id } }), before + 1);
     const request = await prisma.serviceRequest.findFirstOrThrow({ where: { createdById: clienteA.id }, orderBy: { createdAt: "desc" } });
     assert.equal(request.taxpayerId, ana.id); // asociada al cliente correcto
@@ -1956,6 +1967,28 @@ async function main() {
     const document = await prisma.document.findUniqueOrThrow({ where: { id: payload.documentId } });
     assert.equal(document.visibility, "CLIENTE");
     assert.ok(!notices.some((n) => n.body.includes("interno.pdf")));
+  });
+
+  await check("P3. si falla el envío del PDF, el estudio lo reintenta: misma solicitud, mismo envío, estado actualizado", async () => {
+    const request = await prisma.serviceRequest.findFirstOrThrow({ where: { createdById: clienteA.id, subject: "Pido: Constancia de inscripción" } });
+    const requestsBefore = await prisma.serviceRequest.count();
+    // El estudio adjunta el PDF y marca resuelta en el mismo paso.
+    assert.ok((await addMessage(admin, request.id, { body: "Va la constancia actualizada", visibility: "PUBLICA", newStatus: "RESUELTA" }, [pdfFile("constancia-2.pdf")], botOrigin)).ok);
+    assert.equal((await prisma.serviceRequest.findUniqueOrThrow({ where: { id: request.id } })).status, "RESUELTA");
+    const row = await prisma.outboundMessage.findFirstOrThrow({ where: { requestId: request.id, body: "📎 constancia-2.pdf" } });
+    await prisma.outboundMessage.update({ where: { id: row.id }, data: { status: "FALLIDO", error: "Meta no respondió (simulado)" } });
+    // Otro estudio no puede reintentarlo.
+    assert.equal((await retryNotice(otherAdmin, row.id, readDocumentBytes)).ok, false);
+    const retried = await retryNotice(admin, row.id, readDocumentBytes, simulatorTransport);
+    assert.ok(retried.ok, retried.message);
+    const after = await prisma.outboundMessage.findUniqueOrThrow({ where: { id: row.id } });
+    assert.equal(after.status, "SIMULADO");
+    assert.equal(after.attempts, 2);
+    assert.equal(after.address, ANA_WA); // al chat correcto
+    assert.equal(await prisma.serviceRequest.count(), requestsBefore);
+    assert.equal(await prisma.outboundMessage.count({ where: { requestId: request.id, body: "📎 constancia-2.pdf" } }), 1);
+    // Ya entregado: no se reenvía.
+    assert.match((await retryNotice(admin, row.id, readDocumentBytes, simulatorTransport)).message, /ya se había entregado/);
   });
 
   await check("P2. el transporte recibe el archivo real; sin soporte de archivos queda pendiente (no se finge la entrega)", async () => {

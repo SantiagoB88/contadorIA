@@ -10,6 +10,7 @@ import { ReplyForm, RequestSettingsForm } from "@/components/requests/RequestFor
 import { Conversation, PriorityBadge, RequestStatusBadge, statusOptions, topicLabel } from "@/components/requests/RequestViews";
 import { formatPeriod } from "@/components/fiscal/FiscalViews";
 import { Card, Notice, PageHeader } from "@/components/ui";
+import { RetryNoticeButton } from "@/components/requests/RetryNoticeButton";
 
 export const metadata = { title: "Solicitud · Bandeja · ContadorIA" };
 
@@ -21,7 +22,7 @@ export default async function AdminRequestPage({ params }: { params: Promise<{ i
   // Avisos al cliente por WhatsApp (solo si la solicitud llegó por ahí): estado real de cada envío.
   const notices =
     request.channel === "WHATSAPP"
-      ? await prisma.outboundMessage.findMany({ where: { requestId: request.id }, orderBy: { createdAt: "desc" }, take: 5 })
+      ? await prisma.outboundMessage.findMany({ where: { requestId: request.id }, orderBy: { createdAt: "desc" }, take: 10 })
       : [];
 
   return (
@@ -101,8 +102,12 @@ export default async function AdminRequestPage({ params }: { params: Promise<{ i
                       <span className="font-medium text-navy">
                         {n.status === "ENVIADO" ? "Enviado" : n.status === "SIMULADO" ? "Entregado en el simulador" : n.status === "FALLIDO" ? "Falló" : "Pendiente"}
                       </span>{" "}
-                      <span className="text-slate-500">· {formatDateTimeAR(n.createdAt)}</span>
+                      <span className="text-slate-500">
+                        · {n.body.startsWith("📎") ? n.body : "Aviso"} · {formatDateTimeAR(n.createdAt)}
+                        {n.attempts > 1 ? ` · ${n.attempts} intentos` : ""}
+                      </span>
                       {n.error && <span className="block text-xs text-slate-500">{n.error}</span>}
+                      {(n.status === "FALLIDO" || n.status === "PENDIENTE") && <RetryNoticeButton outboundId={n.id} requestId={request.id} />}
                     </li>
                   ))}
                 </ul>
