@@ -148,13 +148,19 @@ export async function receiveInbound(input: InboundInput, options: InboundOption
 }
 
 /** Reintenta eventos fallidos (o que quedaron sin procesar por una caída) con menos de MAX_ATTEMPTS intentos. */
-export async function retryPendingInbound(options: InboundOptions, limit = 20, provider?: InboundInput["provider"]): Promise<number> {
+export async function retryPendingInbound(
+  options: InboundOptions,
+  limit = 20,
+  provider?: InboundInput["provider"],
+  receivedAfter?: Date,
+): Promise<number> {
   await maybeCleanupUploads();
   const stale = new Date(Date.now() - 60_000); // RECIBIDO hace más de un minuto: el proceso se cortó
   const events = await prisma.inboundEvent.findMany({
     where: {
       attempts: { lt: MAX_ATTEMPTS },
       ...(provider ? { provider } : {}),
+      ...(receivedAfter ? { receivedAt: { gte: receivedAfter } } : {}),
       OR: [{ status: "FALLIDO" }, { status: "RECIBIDO", receivedAt: { lt: stale } }],
     },
     orderBy: { receivedAt: "asc" },

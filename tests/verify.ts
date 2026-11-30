@@ -51,6 +51,7 @@ import { createObligation, getDebtSummary, updateObligationStatus } from "@/modu
 import { createHash } from "node:crypto";
 import { passwordVersion, readSession, signSession } from "@/lib/signed-session";
 import { receiveInbound, retryPendingInbound } from "@/modules/bot/inbound";
+import { retryTick } from "@/modules/bot/retry-loop";
 import { consumeBotInvite, createWebLinkCode, getActiveLink, listStudyLinks, unlinkChannel } from "@/modules/bot/links";
 import { simulatorTransport, type MessagingTransport } from "@/providers/messaging";
 import { buttonsMessage, choicesOf, fallbackText, listMessage, type BotMessage } from "@/modules/bot/ui";
@@ -1214,6 +1215,22 @@ async function main() {
     await retryPendingInbound({ transport: simulatorTransport, origin: botOrigin }, 20, "SIMULADOR");
     assert.equal(await prisma.serviceRequest.count(), before + 1);
     assert.equal(await prisma.inboundEvent.count({ where: { status: "FALLIDO", provider: "SIMULADOR" } }), 0);
+  });
+  await check("14b. reintento automático: toma los fallidos recientes de Meta y deja los de hace más de 6 horas", async () => {
+    await say(ANA_WA, "menu");
+    const recent = await tap(ANA_WA, "Mi resumen", { fault: "antes" });
+    assert.equal(recent.outcome.status, "fallido");
+    const old = await tap(ANA_WA, "Mi resumen", { fault: "antes" });
+    assert.equal(old.outcome.status, "fallido");
+    const failed = await prisma.inboundEvent.findMany({ where: { status: "FALLIDO", provider: "SIMULADOR", address: ANA_WA }, orderBy: { receivedAt: "asc" } });
+    assert.equal(failed.length, 2);
+    // Se los hace pasar por eventos de Meta (el ciclo automático solo mira Meta); uno de hace 7 horas.
+    await prisma.inboundEvent.update({ where: { id: failed[0].id }, data: { provider: "META", receivedAt: new Date(Date.now() - 7 * 3_600_000) } });
+    await prisma.inboundEvent.update({ where: { id: failed[1].id }, data: { provider: "META" } });
+    assert.equal(await retryTick(simulatorTransport, botOrigin), 1);
+    assert.equal((await prisma.inboundEvent.findUniqueOrThrow({ where: { id: failed[1].id } })).status, "PROCESADO");
+    assert.equal((await prisma.inboundEvent.findUniqueOrThrow({ where: { id: failed[0].id } })).status, "FALLIDO");
+    await prisma.inboundEvent.update({ where: { id: failed[0].id }, data: { attempts: 3 } }); // que no lo tomen otras pruebas
   });
   await check("15. operación guardada aunque la respuesta no se pudo enviar: queda registrada y no se repite", async () => {
     const failing: MessagingTransport = { name: "FALLA", send: async () => ({ status: "FALLIDO", error: "simulada" }) };
