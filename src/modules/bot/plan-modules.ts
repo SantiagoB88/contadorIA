@@ -7,7 +7,7 @@ const RULES: [RegExp, ModuleKey][] = [
   [/^m\.cat$/, "CATEGORIA"],
   [/^(m\.deudas|d\.)/, "DEUDAS"],
   [/^(m\.docs|doc\.)/, "DOCUMENTOS"],
-  [/^(m\.sol|m\.estudio|s\.)/, "SOLICITUDES"],
+  [/^(m\.sol|m\.estudio|m\.miestudio|s\.)/, "SOLICITUDES"],
 ];
 
 export function moduleForAction(action: string): ModuleKey | null {

@@ -127,7 +127,7 @@ export async function showMenu(ctx: Ctx) {
   const rows = [
     {
       title: "Mi resumen",
-      desc: "Facturación, límite y próximos vencimientos",
+      desc: "Facturación del mes y vencimientos",
       a: "m.resumen",
     },
     {
@@ -151,14 +151,9 @@ export async function showMenu(ctx: Ctx) {
       a: "m.docs",
     },
     {
-      title: "Mis solicitudes",
-      desc: "Seguimiento de tus pedidos al estudio",
-      a: "m.sol",
-    },
-    {
-      title: "Hablar con el estudio",
-      desc: "Mandá una consulta al equipo",
-      a: "m.estudio",
+      title: "Mi estudio",
+      desc: "Nueva consulta o ver tus pedidos",
+      a: "m.miestudio",
     },
     { title: "Mi cuenta", desc: "Datos, avisos y vinculación", a: "m.cuenta" },
   ];
@@ -374,7 +369,7 @@ on(
     const result = await requestHelp(ctx.user, v ?? "", CHANNEL.WHATSAPP, ctx.origin);
     ctx.say(result.message);
     ctx.buttons("¿Algo más?", [
-      { title: "Mis solicitudes", a: "m.sol" },
+      { title: "Mi estudio", a: "m.miestudio" },
       { title: T.menu, a: "menu" },
     ]);
   },

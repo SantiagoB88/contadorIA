@@ -62,7 +62,7 @@ Si lo necesitás, pedíselo al estudio.`,
   sinRegistros: "Sin registros.",
 
   // Solicitudes
-  requestSent: (code: string) => `Tu solicitud ${code} quedó enviada al estudio. Podés seguirla en Mis solicitudes.`,
+  requestSent: (code: string) => `Tu solicitud ${code} quedó enviada al estudio. Podés seguirla en Mi estudio → Ver mis solicitudes.`,
   handoffOn: (code: string) =>
     `Lo que escribas ahora se suma a la solicitud ${code} para que lo lea el estudio. Cuando quieras volver a las opciones del asistente, tocá el botón.`,
   handoffAdded: (code: string) => `Agregué tu mensaje a la solicitud ${code}. El estudio lo ve en su bandeja.`,

@@ -86,7 +86,7 @@ export async function notifyRequestReply(request: RequestRef, transport?: Messag
   const sent = await sendNotice(
     request,
     "RESPUESTAS_ESTUDIO",
-    textMessage(`El estudio respondió tu solicitud ${requestCode(request.id)} (${request.subject}).${files} Para ver la respuesta, escribí *menú* y entrá a Mis solicitudes.`),
+    textMessage(`El estudio respondió tu solicitud ${requestCode(request.id)} (${request.subject}).${files} Para ver la respuesta, escribí *menú* y entrá a Mi estudio → Ver mis solicitudes.`),
     transport,
   );
   if (!sent) return;

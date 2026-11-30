@@ -66,7 +66,61 @@ type Draft = {
 };
 const draft = (ctx: Ctx) => ctx.conv.data as unknown as Draft;
 
-/** Opción "Mis solicitudes" del menú. */
+/**
+ * "Mi estudio" (reemplaza a "Mis solicitudes" y "Hablar con el estudio"): Nueva consulta o Ver mis solicitudes, siempre
+ * del contribuyente elegido. Usa el mismo sistema de solicitudes de la web.
+ */
+on("m.miestudio", async (ctx) => {
+  const tp = await activeTaxpayer(ctx);
+  if (!tp) return chooseTaxpayer(ctx, "m.miestudio");
+  ctx.buttons(`Mi estudio · ${tp.name}. ¿Qué necesitás?`, [
+    { title: "Nueva consulta", a: "m.estudio" },
+    { title: "Ver mis solicitudes", a: "s.recientes" },
+    { title: T.menu, a: "menu" },
+  ]);
+});
+
+/** Pedidos recientes del contribuyente elegido (número, asunto y estado). El historial completo, en el portal. */
+on(
+  "s.recientes",
+  async (ctx) => {
+    const tp = await activeTaxpayer(ctx);
+    if (!tp) return chooseTaxpayer(ctx, "s.recientes");
+    const rows = await listRequestsForUser(ctx.user, { taxpayerId: tp.id, view: "todas" }, 8);
+    if (rows.length === 0) {
+      ctx.say(`Todavía no hay solicitudes de ${tp.name}.`);
+      ctx.buttons("¿Querés escribirle al estudio?", [
+        { title: "Nueva consulta", a: "m.estudio" },
+        { title: T.menu, a: "menu" },
+      ]);
+      return;
+    }
+    ctx.list(`Solicitudes recientes de ${tp.name}:`, "Ver solicitudes", [
+      ...rows.map((r) => ({
+        title: r.subject,
+        desc: `${requestCode(r.id)} · ${SR_STATUS_LABEL[r.status] ?? r.status}`,
+        a: "s.ver",
+        v: r.id,
+      })),
+      { title: "Historial completo", desc: "En el portal", a: "s.portal" },
+    ]);
+  },
+  { readOnly: true },
+);
+on(
+  "s.portal",
+  async (ctx) => {
+    const tp = await activeTaxpayer(ctx);
+    ctx.say(`El historial completo está en el portal (con tu sesión iniciada): ${ctx.origin}/solicitudes${tp ? `?c=${tp.id}` : ""}`);
+    ctx.buttons("¿Algo más?", [
+      { title: "Nueva consulta", a: "m.estudio" },
+      { title: T.menu, a: "menu" },
+    ]);
+  },
+  { readOnly: true },
+);
+
+// "Mis solicitudes" (abiertas / anteriores) sigue disponible desde los botones de mensajes anteriores.
 on("m.sol", async (ctx) => {
   const tp = await activeTaxpayer(ctx);
   if (!tp) return chooseTaxpayer(ctx, "m.sol");

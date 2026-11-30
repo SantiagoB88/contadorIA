@@ -1034,7 +1034,7 @@ async function main() {
     const own = await requestAssociation(persona, { cuit: "20-33445566-2", name: "Persona WhatsApp", activity: "Servicios", category: "B", startDate: "2024-01-01" });
     assert.ok(own.ok && own.approved);
     const menu = await say(NUEVO, "menu");
-    for (const t of ["Mi resumen", "Facturación", "Categoría y límites", "Deudas y vencimientos", "Documentos", "Mis solicitudes", "Hablar con el estudio", "Mi cuenta"]) {
+    for (const t of ["Mi resumen", "Facturación", "Categoría y límites", "Deudas y vencimientos", "Documentos", "Mi estudio", "Mi cuenta"]) {
       assert.ok(hasChoice(NUEVO, t), t);
     }
     assert.ok(!hasChoice(NUEVO, "Cambiar contribuyente")); // tiene uno solo
@@ -1086,8 +1086,8 @@ async function main() {
   });
   await check("8. evento duplicado y simultáneo, y doble toque del botón: una sola solicitud", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Otra consulta");
     await say(ANA_WA, "Consulta por WhatsApp duplicada");
     await tap(ANA_WA, "Sin adjunto");
@@ -1110,8 +1110,8 @@ async function main() {
   });
   await check("9. la conversación sobrevive a un reinicio (estado en la base) y se puede cancelar", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Facturación");
     const state = await conv(ANA_WA);
     assert.equal(state.flow, "solicitud");
@@ -1161,8 +1161,8 @@ async function main() {
   const SECRET_WA = "NOTA-INTERNA-WHATSAPP-77";
   await check("12. solicitud desde el bot → respuesta en el backoffice → aviso → el cliente la lee por el bot", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Documentación");
     await say(ANA_WA, "Pedido de constancia por WhatsApp");
     await tap(ANA_WA, "Sin adjunto");
@@ -1176,8 +1176,8 @@ async function main() {
     assert.equal(notice.status, "SIMULADO");
     assert.ok(notice.body.includes(requestCode(req.id)));
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Ver abiertas");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Ver mis solicitudes");
     const detail = await tap(ANA_WA, "Pedido de constancia");
     assert.match(detail.text, /Te la mandamos hoy por la web/);
     assert.ok(!detail.text.includes(SECRET_WA));
@@ -1195,8 +1195,8 @@ async function main() {
     assert.ok((await retryPendingInbound({ transport: simulatorTransport, origin: botOrigin }, 20, "SIMULADOR")) >= 1);
     // Falla DESPUÉS de crear la solicitud: el reintento no la duplica.
     await say(ANA_WA, "menu");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Otra consulta");
     await say(ANA_WA, "Solicitud con caída");
     await tap(ANA_WA, "Sin adjunto");
@@ -1211,8 +1211,8 @@ async function main() {
   await check("15. operación guardada aunque la respuesta no se pudo enviar: queda registrada y no se repite", async () => {
     const failing: MessagingTransport = { name: "FALLA", send: async () => ({ status: "FALLIDO", error: "simulada" }) };
     await say(ANA_WA, "menu");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Otra consulta");
     await say(ANA_WA, "Solicitud sin respuesta enviada");
     await tap(ANA_WA, "Sin adjunto");
@@ -1224,8 +1224,8 @@ async function main() {
     assert.ok(out.every((o) => o.status === "FALLIDO"));
     // El cliente la ve en Mis solicitudes aunque no le llegó la confirmación.
     await say(ANA_WA, "menu");
-    await tap(ANA_WA, "Mis solicitudes");
-    assert.match((await tap(ANA_WA, "Ver abiertas")).text, /Solicitud sin respuesta/);
+    await tap(ANA_WA, "Mi estudio");
+    assert.match((await tap(ANA_WA, "Ver mis solicitudes")).text, /Solicitud sin respuesta/);
     const sinResp = await prisma.serviceRequest.findFirstOrThrow({ where: { subject: { contains: "Solicitud sin respuesta" } } });
     assert.ok(lastReplies.get(ANA_WA)!.some((m) => choicesOf(m).some((c) => c.description?.startsWith(requestCode(sinResp.id)))));
   });
@@ -1245,7 +1245,7 @@ async function main() {
   });
   await check("17. opción de un mensaje anterior: no ejecuta nada y se ofrecen las opciones vigentes", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    const old = choice(ANA_WA, "Mis solicitudes");
+    const old = choice(ANA_WA, "Mi estudio");
     await tap(ANA_WA, "Mi cuenta");
     const before = await conv(ANA_WA);
     const r = await send(ANA_WA, { text: old.title, choiceId: old.id });
@@ -1257,8 +1257,8 @@ async function main() {
   });
   await check("18. un 'sí' escrito nunca confirma; el número de la opción funciona sin botones", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Otra consulta");
     await say(ANA_WA, "Consulta para probar el sí escrito");
     await tap(ANA_WA, "Sin adjunto");
@@ -1376,7 +1376,8 @@ async function main() {
   });
   await check("24. hablar con el estudio: los mensajes libres van a la solicitud hasta volver al asistente", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Hablar con el estudio");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Categoría");
     await say(ANA_WA, "Quiero hablar con alguien por mi categoría");
     await tap(ANA_WA, "Sin adjunto");
@@ -1399,8 +1400,8 @@ async function main() {
   });
   await check("27. los archivos del bot se borran a las 24 horas; un borrador sin su adjunto lo pide de nuevo", async () => {
     await useTaxpayer(ANA_WA, "Ana Gómez");
-    await tap(ANA_WA, "Mis solicitudes");
-    await tap(ANA_WA, "Crear solicitud");
+    await tap(ANA_WA, "Mi estudio");
+    await tap(ANA_WA, "Nueva consulta");
     await pickTopic(ANA_WA, "Otra consulta");
     await say(ANA_WA, "Consulta con adjunto viejo");
     await tap(ANA_WA, "Adjuntar archivo");
@@ -1822,8 +1823,8 @@ async function main() {
     assert.match(r.text, /Tu categoría se evalúa con otro período \(12 meses\)/);
     assert.ok(!/[Mm]argen/.test(r.text), r.text);
     await say(ANA_WA, "menu");
-    assert.ok(hasChoice(ANA_WA, "Hablar con el estudio"));
-    const talk = await tap(ANA_WA, "Hablar con el estudio");
+    assert.ok(hasChoice(ANA_WA, "Mi estudio"));
+    const talk = await tap(ANA_WA, "Mi estudio");
     assert.ok(talk.replies.length > 0);
     await say(ANA_WA, "menu");
   });
@@ -1860,6 +1861,34 @@ async function main() {
     await tap(ANA_WA, "Ver otra fecha");
     const hist = await tap(ANA_WA, /^[a-z]+ \d{4}$/);
     assert.match(hist.text, /Categoría y límites de Ana Gómez al \d{2}\/\d{2}\/\d{4}[\s\S]*Período que se evalúa[\s\S]*Consulta histórica/);
+    await say(ANA_WA, "menu");
+  });
+
+  await check("E5. Mi estudio reemplaza a Mis solicitudes y Hablar con el estudio; con varios contribuyentes cada uno ve solo sus pedidos", async () => {
+    const anaTp = await byName("Ana Gómez");
+    const martin = await byName("Martín Gómez");
+    const created = await createRequest(clienteA, { taxpayerId: martin.id, topic: "OTRO", subject: "Consulta solo de Martín", body: "Prueba" }, [], botOrigin);
+    assert.ok(created.ok);
+    for (const [name, id] of [["Ana Gómez", anaTp.id], ["Martín Gómez", martin.id]] as const) {
+      const menu = await useTaxpayer(ANA_WA, name);
+      const menuText = render(lastReplies.get(ANA_WA) ?? []);
+      assert.ok(!/\[Mis solicitudes\]|\[Hablar con el estudio\]/.test(menuText), menuText);
+      assert.ok(menu.replies.length > 0);
+      assert.match((await tap(ANA_WA, "Mi estudio")).text, /\[Nueva consulta\] \[Ver mis solicitudes\]/);
+      const list = await tap(ANA_WA, "Ver mis solicitudes");
+      assert.match(list.text, new RegExp(`Solicitudes recientes de ${name}`));
+      const state = await conv(ANA_WA);
+      const ids = Object.values(state.options).filter((o) => o.a === "s.ver").map((o) => o.v!);
+      assert.ok(ids.length > 0 && ids.length <= 8);
+      const rows = await prisma.serviceRequest.findMany({ where: { id: { in: ids } } });
+      assert.ok(rows.every((q) => q.taxpayerId === id), `${name} ve pedidos de otro contribuyente`);
+      for (const c of choicesOf(lastReplies.get(ANA_WA)!.at(-1)!).filter((c) => c.title !== "Historial completo")) assert.match(c.description ?? "", /^S-[A-Z0-9]{6} · /);
+      assert.equal(ids.includes(created.ok ? created.requestId : ""), id === martin.id);
+      assert.match((await tap(ANA_WA, "Historial completo")).text, /\/solicitudes\?c=/);
+    }
+    await useTaxpayer(ANA_WA, "Ana Gómez");
+    await tap(ANA_WA, "Mi estudio");
+    assert.match((await tap(ANA_WA, "Nueva consulta")).text, /¿Sobre qué es\?/);
     await say(ANA_WA, "menu");
   });
 
