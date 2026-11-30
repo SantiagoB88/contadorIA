@@ -87,7 +87,7 @@ async function switchAccount(page: Page, email: string, password: string) {
 
 const pdf = { name: "constancia.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n% prueba\n%%EOF\n") };
 
-test("alta por chat → acceso inmediato → ingreso con contraseña temporal → consulta → solicitud con adjunto → respuesta del estudio", async ({ page }) => {
+test("alta por chat → acceso inmediato → activación por correo → consulta → solicitud con adjunto → respuesta del estudio", async ({ page }) => {
   const id = uid();
   const email = `wa.${id}@ejemplo.com`;
   const name = `Monotributista ${id}`;

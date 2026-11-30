@@ -40,7 +40,7 @@ El bot de WhatsApp corre dentro de esta misma app (`src/modules/bot/`, misma bas
 | `npm run verify` (servicios, bot y web sin navegador) | **151/151 OK** | Datos simulados: padrón simulado y doble de WSFE que imita a ARCA |
 | `tests/arca.ts` (WSAA, padrón y WSFE sin red) | **9/9 OK** | Ejemplos del manual oficial; firma CMS real con openssl |
 | `next build` (producción) | OK | — |
-| Pruebas de navegador (`npm run test:e2e`) | ver `docs/estado.md` | Copia fuera de OneDrive, Edge |
+| Pruebas de navegador (`npm run test:e2e`, versión compilada) | **27 OK**, 1 omitida (solo Vercel), 1 intermitente conocida (#418 en Mis ingresos) que pasó al repetir | Copia fuera de OneDrive, Edge, datos simulados; incluye la activación por correo en el navegador |
 | Padrón de homologación (`dummy`) | **OK, ARCA real** | appserver/authserver/dbserver OK |
 | `getPersona_v2` con token falso | **ARCA real** responde "Token malformado" | Confirma el formato del pedido |
 | WSAA homologación con certificado autofirmado | **ARCA real** responde `cms.cert.untrusted` | Confirma firma y envío |
