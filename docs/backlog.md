@@ -50,7 +50,8 @@
 - [x] Piloto VPS: PDF del estudio al chat, herramientas de demo cerradas, arranque con base propia, systemd y Caddy (docs/despliegue-hostinger.md)
 - [ ] Piloto VPS: desplegar y probar con Meta real (dominio, app de Meta, recorrido desde el celular)
 - [ ] WhatsApp: plantillas aprobadas para avisar fuera de las 24 horas (hoy el PDF solo sale dentro de la ventana)
-- [ ] Piloto: copias de seguridad de /var/lib/contadorsmart y correo real
+- [x] Piloto: copias de seguridad diarias de /var/lib/contadorsmart con restauración (docs/copias-de-seguridad.md; falta instalar el timer en el VPS)
+- [ ] Piloto: correo real (SMTP) y copia fuera del VPS (Hostinger o bajada periódica)
 - [ ] WhatsApp real en Railway (prueba temporal, base propia de Railway): código listo (railway.json, scripts/railway-start.mjs, docs/railway-bot.md); falta crear el servicio y probar con Meta
 - [ ] Prueba visual intermitente: error de hidratación #418 en Movimientos (probable `<noscript>` dentro del selector de contribuyente)
 - [ ] WhatsApp: reintento automático periódico de eventos fallidos (hoy se reintenta al llegar el siguiente mensaje o desde el simulador)

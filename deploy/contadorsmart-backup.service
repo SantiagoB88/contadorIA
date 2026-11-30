@@ -1,0 +1,23 @@
+# Copia de seguridad diaria de ContadorIA (base + archivos). La dispara contadorsmart-backup.timer.
+# Instalar: ver docs/copias-de-seguridad.md
+[Unit]
+Description=ContadorSmart: copia de seguridad
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=contadorsmart
+Group=contadorsmart
+WorkingDirectory=/opt/contadorsmart
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/lib/contadorsmart
+Environment=HOME=/var/lib/contadorsmart
+Environment=BACKUP_DIR=/var/backups/contadorsmart
+Environment=BACKUP_KEEP=14
+UMask=0077
+ExecStart=/usr/bin/node scripts/backup.mjs
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/contadorsmart /var/backups/contadorsmart
+PrivateTmp=true

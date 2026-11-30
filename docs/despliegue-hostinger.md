@@ -231,6 +231,6 @@ Antes hay que compilar con `NEXT_DIST_DIR=.next-prodtest npm run build`.
 - Permisos por cliente revisados.
 - Secretos cifrados en la base y reautenticación para revelarlos.
 - Plantillas de Meta para avisar fuera de las 24 horas.
-- Copias de seguridad de `/var/lib/contadorsmart`.
+- Copias de seguridad de `/var/lib/contadorsmart`: listas, falta instalarlas (`docs/copias-de-seguridad.md`).
 - Correo real: cargar las variables SMTP (ver "Correo real").
 - Después: facturación frecuente, servicios de ARCA y evaluación de Aconpy.

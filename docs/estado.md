@@ -1,5 +1,10 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Copias de seguridad del piloto 🟡 (30/11/2026, rama `feat/piloto-vps`)
+
+- Copia diaria verificada de la base y de los archivos (`scripts/backup.mjs`, timer de systemd a las 03:30), 14 copias, y restauración segura (`scripts/restaurar-respaldo.mjs`: revisa primero, aparta lo actual sin borrar). Guía: `docs/copias-de-seguridad.md`.
+- Probado en la compu con una base aparte (copia, rotación, copia dañada, restauración). **Falta instalarlo en el VPS** (pasos en la guía); el timer no se probó ahí.
+
 ## Feedback de testing, entregas 2 a 6 🟡 (30/11/2026, rama `feat/piloto-vps`)
 
 Detalle, configuración del VPS y guion de demo: `docs/entrega-feedback-testing.md`.

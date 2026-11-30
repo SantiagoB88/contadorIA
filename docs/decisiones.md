@@ -138,3 +138,4 @@
 | Número y respuesta perdida | Número = último autorizado + 1, guardado antes de pedir el CAE; sin respuesta → "Pendiente de verificación" y `FECompConsultar` antes de reemitir | Nunca emitir dos veces la misma venta. |
 | Concurrencia | Bloqueo en la base (`ArcaLock`, 60 s de vida) por ambiente + emisor + punto de venta + tipo | ARCA exige numeración correlativa; sirve con más de un proceso. |
 | Homologación | Las autorizadas en homologación no suman ingresos y el PDF dice "HOMOLOGACIÓN - SIN VALIDEZ FISCAL" | Son pruebas. |
+| Copias de seguridad | `VACUUM INTO` + `.tar.gz` de `storage/`, diario por timer de systemd, 14 copias en `/var/backups/contadorsmart`, verificadas al hacerlas | Copia consistente sin detener la app ni instalar nada. Una copia que no pasa la verificación se borra para no confiar en ella. Restaurar nunca borra: aparta lo actual. |
