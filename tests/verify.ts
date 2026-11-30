@@ -40,6 +40,9 @@ import {
   type DraftInput,
 } from "@/modules/billing/service";
 import { buildInvoicePdf } from "@/modules/billing/pdf";
+import { verifyInvoice } from "@/modules/billing/service";
+import { caeRequestXml, type CaeRequest, type WsfeClient } from "@/providers/arca/wsfe";
+import { setWsfeForTests } from "@/providers/arca/wsfe-setup";
 import { COUNTED_INVOICE_STATUSES } from "@/lib/constants";
 import { computeMargin, coverageFor, getInvoices, suggestCategory, type PeriodMetric, type ScaleInfo } from "@/modules/dashboard/metrics";
 import { createScaleVersion, findScaleForDate, listScales, type ScaleInput } from "@/modules/fiscal/scales";
@@ -1672,23 +1675,13 @@ async function main() {
     assert.ok(draft.ok && draft.invoiceId, JSON.stringify(draft));
     const blocked = await emitInvoice(lucia, draft.invoiceId!, "m5-web-emision-sin-fecha", false);
     assert.ok(!blocked.ok && blocked.message === START_DATE_MISSING_TO_EMIT, JSON.stringify(blocked));
-    await deleteDraft(lucia, draft.invoiceId!);
-    // Por el bot: al confirmar pide la fecha, la guarda y vuelve al resumen; la emisión se confirma de nuevo.
+    // Cuenta existente con un borrador: lo retoma por el bot, al confirmar se pide la fecha una vez, se guarda y la
+    // emisión se confirma de nuevo.
     await say(LUCIA_WA, "menu");
     await tap(LUCIA_WA, "Facturación");
-    await tap(LUCIA_WA, "Preparar factura");
-    await tap(LUCIA_WA, "Sí, continuar");
-    await tap(LUCIA_WA, "Nuevo receptor");
-    await tap(LUCIA_WA, "Sin CUIT");
-    await tap(LUCIA_WA, "Sin identificar");
-    await say(LUCIA_WA, "Consumidor final");
-    await tap(LUCIA_WA, "Solo esta vez");
-    await tap(LUCIA_WA, "Confirmar y seguir");
-    await say(LUCIA_WA, "Clase de inglés");
-    await tap(LUCIA_WA, "1");
-    await say(LUCIA_WA, "5000");
+    await tap(LUCIA_WA, "Continuar borrador");
+    await tap(LUCIA_WA, "Consumidor Final");
     await tap(LUCIA_WA, "Continuar");
-    await tap(LUCIA_WA, /^Hoy/);
     const ask = await tap(LUCIA_WA, "Confirmar simulación");
     assert.match(ask.text, /falta la fecha de inicio de actividad/i);
     assert.match((await say(LUCIA_WA, "32/13/2020")).text, /fecha completa/);
@@ -1696,6 +1689,15 @@ async function main() {
     assert.match(back.text, /Listo: inicio de actividad 01\/03\/2023[\s\S]*Borrador guardado/);
     const emitted = await tap(LUCIA_WA, "Confirmar simulación");
     assert.match(emitted.text, /Factura simulada .* emitida/);
+    assert.equal((await prisma.taxpayer.findUniqueOrThrow({ where: { id: luciaTp.id } })).startDate, "2023-03-01");
+    // Factura nueva sin fecha: se verifica al inicio (datos del emisor) y se pide antes de cargar nada.
+    await prisma.taxpayer.update({ where: { id: luciaTp.id }, data: { startDate: null } });
+    await say(LUCIA_WA, "menu");
+    await tap(LUCIA_WA, "Facturación");
+    const start = await tap(LUCIA_WA, "Preparar factura");
+    assert.match(start.text, /Emisor: Lucía Fernández · CUIT 27-28456123-1 · Inicio de actividad: falta[\s\S]*Antes de seguir falta la fecha de inicio/);
+    assert.match((await say(LUCIA_WA, "01/03/2023")).text, /Listo: inicio de actividad 01\/03\/2023[\s\S]*\[Nuevo receptor\]/);
+    await say(LUCIA_WA, "menu");
   });
 
   await check("M6. receptor nuevo por el bot: CUIT primero, padrón no conectado → razón social a mano, alias aparte, sin duplicados", async () => {
@@ -2156,6 +2158,171 @@ async function main() {
     await prisma.plan.updateMany({ where: { studyId: admin.studyId, name: "Completo" }, data: { isDefault: true } });
     assert.equal((await getUserModules(clienteA)).modules.length, 7);
   });
+
+  console.log("Factura C con ARCA (WSFEv1): doble de prueba que imita a ARCA (no habla con ARCA)");
+  {
+    /** Doble de WSFEv1: numeración correlativa por punto de venta, rechazo por número fuera de orden, respuestas perdidas. */
+    type Stored = { number: number; cae: string; due: string; totalCents: bigint; docNumber: string; date: string };
+    const fake = {
+      store: new Map<number, Stored>(),
+      calls: 0,
+      requests: [] as CaeRequest[],
+      lose: null as null | "despues" | "antes", // "despues": autoriza y se pierde la respuesta; "antes": no llega a ARCA
+      reject: null as null | { code: string; msg: string },
+      delayMs: 0,
+    };
+    const last = () => Math.max(0, ...fake.store.keys());
+    const client: WsfeClient = {
+      env: "HOMOLOGACION",
+      async lastAuthorized() {
+        return last();
+      },
+      async requestCae(_cuit, req) {
+        fake.calls += 1;
+        fake.requests.push(req);
+        if (fake.delayMs) await new Promise((r) => setTimeout(r, fake.delayMs));
+        if (fake.lose === "antes") throw new ArcaError("ARCA no respondió (simulado).", "TECNICO", "red");
+        if (fake.reject) return { result: "R", errors: [fake.reject], observations: [] };
+        if (req.number !== last() + 1) return { result: "R", errors: [{ code: "10016", msg: "El numero no se corresponde con el proximo a autorizar" }], observations: [] };
+        const stored = { number: req.number, cae: `7${String(req.number).padStart(13, "0")}`, due: addDaysYmd(req.date, 10), totalCents: req.totalCents, docNumber: req.docNumber, date: req.date };
+        fake.store.set(req.number, stored);
+        if (fake.lose === "despues") throw new ArcaError("Se cortó la conexión (simulado).", "TECNICO", "red");
+        return { result: "A", cae: stored.cae, caeDueDate: stored.due, observations: [] };
+      },
+      async consult(_cuit, _pv, _type, number) {
+        const s = fake.store.get(number);
+        return s ? { number, cae: s.cae, caeDueDate: s.due, totalCents: s.totalCents, docNumber: s.docNumber, date: s.date, result: "A" } : null;
+      },
+    };
+    const anaTp = await byName("Ana Gómez");
+    const anaUser = await asCurrentUser("cliente.a@contadorsmart.local");
+    const draftFor = async (amount: string, name = "Cliente ARCA SRL") => {
+      const d = await saveDraft(anaUser, anaTp.id, {
+        issueDate: todayAR(),
+        recipientMode: "nuevo",
+        recipientId: "",
+        recipientName: name,
+        docType: "CUIT",
+        docNumber: validCuit("3070707070"),
+        taxCondition: "RESPONSABLE_INSCRIPTO",
+        saveRecipient: false,
+        items: [{ description: "Servicio de diseño", quantity: "1", unitPrice: amount }],
+      });
+      assert.ok(d.ok && d.invoiceId, JSON.stringify(d));
+      return d.invoiceId!;
+    };
+    let keySeq = 0;
+    const emit = (id: string) => emitInvoice(anaUser, id, `wsfe-prueba-${keySeq++}-${Date.now()}`, false);
+    setWsfeForTests({ client, pointOfSale: 3, cuits: [anaTp.cuit], concept: 2 });
+    try {
+      await check("W1. factura C autorizada en homologación: CAE, vencimiento, punto de venta y número guardados; PDF con el CAE", async () => {
+        const id = await draftFor("12500,50");
+        const r = await emit(id);
+        assert.ok(r.ok, r.message);
+        assert.match(r.message, /Factura C 00003-00000001 autorizada por ARCA en homologación \(prueba de ARCA, sin validez fiscal\)\. CAE 70000000000001/);
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        assert.equal(inv.status, "AUTORIZADO");
+        assert.equal(inv.pointOfSale, 3);
+        assert.equal(inv.number, 1);
+        assert.equal(inv.cae, "70000000000001");
+        assert.equal(inv.caeDueDate, addDaysYmd(todayAR(), 10));
+        assert.equal(inv.arcaEnv, "HOMOLOGACION");
+        const req = fake.requests.at(-1)!;
+        assert.equal(req.docType, 80);
+        assert.equal(req.receiverVatCondition, 1);
+        assert.equal(req.totalCents, 1_250_050n);
+        assert.equal(req.cbteType, 11);
+        const xml = caeRequestXml(req);
+        assert.match(xml, /<ar:ImpTotal>12500\.50<\/ar:ImpTotal><ar:ImpTotConc>0\.00<\/ar:ImpTotConc><ar:ImpNeto>12500\.50<\/ar:ImpNeto>/);
+        assert.ok(xml.indexOf("<ar:MonCotiz>") < xml.indexOf("<ar:CondicionIVAReceptorId>"));
+        const pdf = await buildInvoicePdf((await getAuthorizedInvoice(anaUser, id))!);
+        assert.ok(pdf.length > 1000);
+        // No cuenta como ingreso real (homologación).
+        assert.ok(!COUNTED_INVOICE_STATUSES.includes("AUTORIZADO"));
+      });
+      await check("W2. rechazo de ARCA: queda rechazada con el motivo y el número no se consume", async () => {
+        fake.reject = { code: "10015", msg: "Documento del receptor inválido (simulado)" };
+        const id = await draftFor("1000");
+        const r = await emit(id);
+        fake.reject = null;
+        assert.equal(r.ok, false);
+        assert.match(r.message, /ARCA rechazó la factura: 10015 Documento del receptor inválido/);
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        assert.equal(inv.status, "RECHAZADO");
+        assert.equal(inv.number, null);
+        const next = await emit(await draftFor("1000"));
+        assert.match(next.message, /00003-00000002 autorizada/);
+      });
+      await check("W3. se perdió la respuesta pero ARCA la autorizó: queda pendiente y al reintentar se consulta (no se emite dos veces)", async () => {
+        fake.lose = "despues";
+        const id = await draftFor("2000");
+        const r = await emit(id);
+        fake.lose = null;
+        assert.equal(r.ok, false);
+        assert.match(r.message, /pudo haber quedado autorizada/);
+        const pending = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        assert.equal(pending.status, "PENDIENTE_VERIFICACION");
+        assert.equal(pending.number, 3);
+        const callsBefore = fake.calls;
+        const again = await emit(id); // reintentar = primero consultar
+        assert.ok(again.ok, again.message);
+        assert.match(again.message, /estaba autorizada: no se volvió a emitir/);
+        assert.equal(fake.calls, callsBefore);
+        const done = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        assert.equal(done.status, "AUTORIZADO");
+        assert.equal(done.cae, fake.store.get(3)!.cae);
+      });
+      await check("W4. se perdió el pedido y ARCA no la tiene: Verificar la vuelve a borrador y se emite con el mismo número", async () => {
+        fake.lose = "antes";
+        const id = await draftFor("3000");
+        await emit(id);
+        fake.lose = null;
+        assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id } })).status, "PENDIENTE_VERIFICACION");
+        const v = await verifyInvoice(anaUser, id);
+        assert.match(v.message, /ARCA no tiene autorizado el número 4\. La factura volvió a borrador/);
+        assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id } })).status, "BORRADOR");
+        const r = await emit(id);
+        assert.match(r.message, /00003-00000004 autorizada/);
+        // Otro usuario sin acceso no puede verificar.
+        assert.equal((await verifyInvoice(clienteB, id)).ok, false);
+      });
+      await check("W5. dos emisiones simultáneas para el mismo emisor y punto de venta: números correlativos, ninguna rechazada", async () => {
+        fake.delayMs = 150;
+        const [a, b] = [await draftFor("4000"), await draftFor("5000")];
+        const results = await Promise.all([emit(a), emit(b)]);
+        fake.delayMs = 0;
+        assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+        const nums = (await prisma.invoice.findMany({ where: { id: { in: [a, b] } } })).map((i) => i.number).sort();
+        assert.deepEqual(nums, [5, 6]);
+        assert.equal(await prisma.arcaLock.count(), 0); // el bloqueo se libera
+      });
+      await check("W6. por el bot: datos del emisor al inicio, confirmación antes de emitir y resultado con CAE", async () => {
+        await useTaxpayer(ANA_WA, "Ana Gómez");
+        assert.match((await tap(ANA_WA, "Facturación")).text, /ARCA homologación: CAE de prueba, sin validez fiscal/);
+        const start = await tap(ANA_WA, "Preparar factura");
+        assert.match(start.text, /Emisor: Ana Gómez · CUIT 27-00000001-4 · Inicio de actividad: \d{2}\/\d{2}\/\d{4}[\s\S]*CAE de prueba a ARCA en homologación \(punto de venta 3\)/);
+        await tap(ANA_WA, "Sí, continuar");
+        await tap(ANA_WA, "Nuevo receptor");
+        await tap(ANA_WA, "Sin CUIT");
+        await tap(ANA_WA, "Sin identificar");
+        await say(ANA_WA, "Consumidor final");
+        await tap(ANA_WA, "Solo esta vez");
+        await tap(ANA_WA, "Confirmar y seguir");
+        await tap(ANA_WA, "Servicio de diseño");
+        await tap(ANA_WA, "1");
+        await say(ANA_WA, "7000");
+        await tap(ANA_WA, "Continuar");
+        const summary = await tap(ANA_WA, /^Hoy/);
+        assert.match(summary.text, /Confirmar pide un CAE de prueba a ARCA en homologación[\s\S]*\[Confirmar y pedir CAE\]/);
+        const done = await tap(ANA_WA, "Confirmar y pedir CAE");
+        assert.match(done.text, /autorizada por ARCA en homologación[\s\S]*CAE 7\d{13}[\s\S]*\/pdf/);
+        assert.equal(fake.requests.at(-1)!.docType, 99);
+        assert.equal(fake.requests.at(-1)!.receiverVatCondition, 5);
+      });
+    } finally {
+      setWsfeForTests(undefined);
+    }
+  }
 
   console.log("ARCA: consulta al padrón en el alta y ficha compartida (padrón simulado: no habla con ARCA)");
   const PAULA_WA = "+5491155550201";

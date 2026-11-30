@@ -18,6 +18,11 @@ type PdfInvoice = {
   amountCents: bigint;
   items: { description: string; quantityMilli: number; unitPriceCents: bigint; subtotalCents: bigint }[];
   taxpayer: { name: string; cuit: string; activity: string; startDate: string | null };
+  // Autorización de ARCA (si la tiene). En homologación sigue sin validez fiscal y se marca.
+  status?: string;
+  cae?: string | null;
+  caeDueDate?: string | null;
+  arcaEnv?: string | null;
 };
 
 const WATERMARK = "SIMULACIÓN SIN VALIDEZ FISCAL";
@@ -57,6 +62,9 @@ function textRight(page: PDFPage, text: string, xRight: number, y: number, font:
 
 /** PDF de demostración: marca de agua, sin CAE ni QR. No imita un comprobante oficial. */
 export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> {
+  const authorized = invoice.status === "AUTORIZADO" && !!invoice.cae;
+  const production = authorized && invoice.arcaEnv === "PRODUCCION";
+  const mark = production ? null : authorized ? "HOMOLOGACION - SIN VALIDEZ FISCAL" : WATERMARK;
   const doc = await PDFDocument.create();
   doc.setTitle(`Factura de demostración ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)}`);
   doc.setProducer("ContadorIA (modo DEMO)");
@@ -72,7 +80,7 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   const newPage = () => {
     const p = doc.addPage([width, height]);
     // Marca de agua diagonal en cada página.
-    p.drawText(safe(WATERMARK), {
+    if (mark) p.drawText(safe(mark), {
       x: 60,
       y: 190,
       size: 33,
@@ -82,9 +90,13 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
       rotate: degrees(40),
     });
     // Franja superior.
-    p.drawRectangle({ x: 0, y: height - 28, width, height: 28, color: rgb(0.99, 0.93, 0.8) });
-    const banner = safe(`${WATERMARK} · Documento de prueba generado en modo DEMO · Sin CAE`);
-    p.drawText(banner, { x: (width - regular.widthOfTextAtSize(banner, 9)) / 2, y: height - 18, size: 9, font: bold, color: RED });
+    if (mark) {
+      p.drawRectangle({ x: 0, y: height - 28, width, height: 28, color: rgb(0.99, 0.93, 0.8) });
+      const banner = safe(
+        authorized ? `${mark} · Autorizada en el ambiente de prueba de ARCA` : `${WATERMARK} · Documento de prueba generado en modo DEMO · Sin CAE`,
+      );
+      p.drawText(banner, { x: (width - regular.widthOfTextAtSize(banner, 9)) / 2, y: height - 18, size: 9, font: bold, color: RED });
+    }
     pages.push(p);
     return p;
   };
@@ -96,7 +108,16 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   page.drawText("FACTURA C", { x: margin, y, size: 20, font: bold, color: DARK });
   textRight(page, formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number), right, y + 4, bold, 13);
   y -= 18;
-  page.drawText(safe("Comprobante de demostración - numeración interna, no fiscal"), { x: margin, y, size: 9, font: regular, color: RED });
+  page.drawText(
+    safe(
+      production
+        ? "Comprobante autorizado por ARCA"
+        : authorized
+          ? "Homologación de ARCA - comprobante de prueba, sin validez fiscal"
+          : "Comprobante de demostración - numeración interna, no fiscal",
+    ),
+    { x: margin, y, size: 9, font: regular, color: production ? DARK : RED },
+  );
   textRight(page, `Fecha: ${formatDateAR(invoice.issueDate)}`, right, y, regular, 10);
   y -= 30;
 
@@ -170,14 +191,24 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   y -= 10;
   page.drawText("TOTAL", { x: cols.price - 60, y, size: 12, font: bold, color: DARK });
   textRight(page, formatARS(invoice.amountCents), cols.sub, y, bold, 13);
+  if (authorized) {
+    y -= 26;
+    page.drawText(safe(`CAE: ${invoice.cae}`), { x: margin, y, size: 11, font: bold, color: DARK });
+    page.drawText(safe(`Vencimiento del CAE: ${invoice.caeDueDate ? formatDateAR(invoice.caeDueDate) : "-"}`), { x: col2, y, size: 11, font: regular, color: DARK });
+  }
 
   // Pie en todas las páginas
   pages.forEach((p, i) => {
-    const lines = [
+    const lines = authorized
+      ? [
+          production ? "Comprobante autorizado por ARCA (WSFEv1)." : "Autorizado en HOMOLOGACIÓN (ambiente de prueba de ARCA): no tiene validez fiscal.",
+          "Pendiente: el código QR de ARCA (RG 4892) todavía no se incluye en este PDF.",
+        ]
+      : [
       "Este documento fue generado por ContadorIA en modo DEMO. No fue informado a ARCA, no tiene CAE ni código QR",
       "y no tiene validez fiscal. No sirve como comprobante para el receptor.",
-      `Generado el ${formatDateTimeAR(invoice.issuedAt ?? new Date())} · Página ${i + 1} de ${pages.length}`,
-    ];
+        ];
+    lines.push(`Generado el ${formatDateTimeAR(invoice.issuedAt ?? new Date())} · Página ${i + 1} de ${pages.length}`);
     lines.forEach((t, j) => p.drawText(safe(t), { x: margin, y: 70 - j * 12, size: 8, font: j < 2 ? bold : regular, color: j < 2 ? RED : GRAY }));
   });
 

@@ -7,6 +7,8 @@ import { lookupCuit } from "@/providers/padron";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { setStartDate, withArcaMonth } from "@/modules/taxpayers/start-date";
 import { arcaStartMonth, getPadronView } from "@/modules/fiscal/padron";
+import { wsfeFor } from "@/providers/arca/wsfe-setup";
+import { verifyInvoice } from "@/modules/billing/service";
 import { monthName } from "./copy";
 import {
   deleteDraft,
@@ -54,7 +56,8 @@ const inFlow = (ctx: Ctx) => ctx.conv.flow === "factura";
 on("m.fact", async (ctx) => {
   const tp = await activeTaxpayer(ctx);
   if (!tp) return chooseTaxpayer(ctx, "m.fact");
-  ctx.list(`Facturación de ${tp.name} (simulada: todavía sin conexión con ARCA). ¿Qué querés hacer?`, "Ver opciones", [
+  const arca = wsfeFor(tp.cuit);
+  ctx.list(`Facturación de ${tp.name} (${arca ? (arca.client.env === "PRODUCCION" ? "con ARCA" : "ARCA homologación: CAE de prueba, sin validez fiscal") : "simulada: todavía sin conexión con ARCA"}). ¿Qué querés hacer?`, "Ver opciones", [
     { title: "Preparar factura", a: "f.nueva" },
     { title: "Ver comprobantes", a: "f.ver" },
     { title: "Continuar borrador", a: "f.borradores", v: "0" },
@@ -70,12 +73,48 @@ on("f.nueva", async (ctx) => {
   if (!tp) return chooseTaxpayer(ctx, "f.nueva");
   ctx.conv.flow = "factura";
   ctx.conv.data = { taxpayerId: tp.id, items: [], lastPrompt: "f.contrib" } satisfies InvoiceDraft;
-  ctx.buttons(`Vas a preparar una factura C para ${tp.name}. Es una simulación: no tiene validez fiscal ni se envía a ARCA. ¿Seguimos?`, [
+  // Al inicio se verifican los datos del emisor (incluida la fecha de inicio, que va impresa en la factura).
+  const arca = wsfeFor(tp.cuit);
+  const mode = arca
+    ? arca.client.env === "PRODUCCION"
+      ? `Se pide el CAE a ARCA (punto de venta ${arca.pointOfSale}).`
+      : `Se pide un CAE de prueba a ARCA en homologación (punto de venta ${arca.pointOfSale}): no tiene validez fiscal.`
+    : "Es una simulación: no tiene validez fiscal ni se envía a ARCA.";
+  const emitter = `Emisor: ${tp.name} · CUIT ${formatCuit(tp.cuit)} · Inicio de actividad: ${tp.startDate ? formatDateAR(tp.startDate) : "falta"}`;
+  if (!tp.startDate) {
+    const month = arcaStartMonth(await getPadronView(tp.studyId, tp.cuit));
+    ctx.buttons(
+      `Vas a preparar una factura C para ${tp.name}.\n${emitter}\n${mode}\n\nAntes de seguir falta la fecha de inicio de actividad (va impresa en la factura). ${
+        month ? `ARCA informa ${monthName(month)}: escribí el día (1 a 31) tal como figura en tu constancia, o la fecha completa.` : "Escribila como figura en tu constancia de inscripción (por ejemplo 15/03/2022)."
+      }`,
+      [{ title: T.cancel, a: "cancel" }],
+    );
+    ctx.expect("f.inicio0");
+    return;
+  }
+  ctx.buttons(`Vas a preparar una factura C para ${tp.name}.\n${emitter}\n${mode}\n¿Seguimos?`, [
     { title: "Sí, continuar", a: "f.receptor", v: "0" },
     { title: "Otro contribuyente", a: "m.cambiar" },
     { title: T.cancel, a: "cancel" },
   ]);
 });
+
+/** Inicio de actividad pedido al empezar la factura: se guarda una vez y se sigue con el receptor. */
+textSteps["f.inicio0"] = async (ctx, text) => {
+  const d = inv(ctx);
+  if (!inFlow(ctx)) return showMenu(ctx);
+  const tp = await getAuthorizedTaxpayer(ctx.user, d.taxpayerId);
+  const month = tp ? arcaStartMonth(await getPadronView(tp.studyId, tp.cuit)) : null;
+  const result = await setStartDate(ctx.user, d.taxpayerId, withArcaMonth(text, month));
+  if (!result.ok) {
+    ctx.say(`${Object.values(result.fieldErrors ?? {})[0] ?? result.message} Escribila de nuevo.`);
+    ctx.expect("f.inicio0");
+    return;
+  }
+  ctx.conv.step = null;
+  ctx.say(result.message);
+  return actions["f.receptor"](ctx, "0");
+};
 on("f.contrib", async (ctx) => {
   return actions["f.nueva"](ctx);
 });
@@ -553,15 +592,24 @@ async function showSummary(ctx: Ctx) {
     return showMenu(ctx);
   }
   d.lastPrompt = "f.resumen";
+  const arca = wsfeFor(invoice.taxpayer.cuit);
   ctx.say(
     `Borrador guardado. Revisá la factura (calculada por el servidor):\n• Emisor: ${invoice.taxpayer.name}\n• Receptor: ${invoice.recipientName}${
       invoice.recipientDocNumber ? ` (${invoice.recipientDocType} ${invoice.recipientDocNumber})` : ""
     } · ${TAX_CONDITION_LABEL[invoice.recipientTaxCondition ?? ""] ?? ""}\n• Fecha: ${formatDateAR(invoice.issueDate)}\n${invoice.items
       .map((i) => `• ${i.description}: ${formatQuantity(i.quantityMilli)} × ${formatARS(i.unitPriceCents)} = ${formatARS(i.subtotalCents)}`)
-      .join("\n")}\n• Total: ${formatARS(invoice.amountCents)}\n\nConfirmar genera una factura simulada, sin CAE y sin validez fiscal (todavía no hay conexión con ARCA).`,
+      .join("\n")}\n• Total: ${formatARS(invoice.amountCents)}\n\n${
+        arca
+          ? arca.client.env === "PRODUCCION"
+            ? "Confirmar pide el CAE a ARCA."
+            : "Confirmar pide un CAE de prueba a ARCA en homologación (sin validez fiscal)."
+          : "Confirmar genera una factura simulada, sin CAE y sin validez fiscal (todavía no hay conexión con ARCA)."
+      }`,
   );
   ctx.list("¿Qué querés hacer?", "Ver opciones", [
-    { title: "Confirmar simulación", desc: "Emitir la factura simulada", a: "f.emitir" },
+    arca
+      ? { title: "Confirmar y pedir CAE", desc: "Emitir con ARCA", a: "f.emitir" }
+      : { title: "Confirmar simulación", desc: "Emitir la factura simulada", a: "f.emitir" },
     { title: "Corregir datos", a: "f.corregir" },
     { title: "Guardar borrador", desc: "Seguir en otro momento", a: "f.guardarb" },
     { title: T.cancel, desc: "Descartar el borrador", a: "f.cancelar" },
@@ -597,6 +645,15 @@ on("f.emitir", async (ctx) => {
   // La clave sale del evento: si el mismo mensaje se reintenta, no se emite dos veces.
   const result = await emitInvoice(ctx.user, d.draftId, `wa-${ctx.eventRef}`, false);
   const invoice = await getAuthorizedInvoice(ctx.user, d.draftId);
+  if (invoice?.status === INVOICE_STATUS.PENDIENTE_VERIFICACION) {
+    ctx.resetFlow();
+    ctx.say(result.message);
+    ctx.buttons("¿Qué hacemos?", [
+      { title: "Verificar con ARCA", a: "f.verificar", v: invoice.id },
+      { title: T.menu, a: "menu" },
+    ]);
+    return;
+  }
   if (!result.ok || !invoice) {
     ctx.say(`No se pudo emitir: ${result.message}`);
     ctx.buttons("¿Qué hacemos?", [
@@ -607,7 +664,9 @@ on("f.emitir", async (ctx) => {
   }
   ctx.resetFlow();
   ctx.say(
-    invoice.status === INVOICE_STATUS.SIMULADO
+    invoice.status === INVOICE_STATUS.AUTORIZADO
+      ? `${result.message}\nEl PDF con el CAE se descarga en la web con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`
+      : invoice.status === INVOICE_STATUS.SIMULADO
       ? `Factura simulada ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)} emitida a ${invoice.recipientName} por ${formatARS(
           invoice.amountCents,
         )}. Es simulada: sin CAE y sin validez fiscal.\nEl PDF se descarga en la web con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`
@@ -794,7 +853,10 @@ on(
       )}\n• Receptor: ${invoice.recipientName}\n${invoice.items.map((i) => `• ${i.description}: ${formatARS(i.subtotalCents)}`).join("\n")}\n• Total: ${formatARS(invoice.amountCents)}`,
     );
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
-      ...(invoice.status === INVOICE_STATUS.SIMULADO ? [{ title: "Obtener comprobante", desc: "PDF en la web, con tu sesión", a: "f.pdf", v: invoice.id }] : []),
+      ...(invoice.status === INVOICE_STATUS.SIMULADO || invoice.status === INVOICE_STATUS.AUTORIZADO
+        ? [{ title: "Obtener comprobante", desc: "PDF en la web, con tu sesión", a: "f.pdf", v: invoice.id }]
+        : []),
+      ...(invoice.status === INVOICE_STATUS.PENDIENTE_VERIFICACION ? [{ title: "Verificar con ARCA", a: "f.verificar", v: invoice.id }] : []),
       ...(invoice.status === INVOICE_STATUS.BORRADOR ? [{ title: "Retomar borrador", a: "f.retomar", v: invoice.id }] : []),
       { title: "Consultar al estudio", a: "f.op.sel", v: invoice.id },
       { title: T.back, a: "f.ver" },
@@ -806,8 +868,8 @@ on(
   "f.pdf",
   async (ctx, id) => {
     const invoice = id ? await getAuthorizedInvoice(ctx.user, id) : null;
-    if (!invoice || invoice.status !== INVOICE_STATUS.SIMULADO) return showMenu(ctx);
-    ctx.say(`El PDF (simulación, sin validez fiscal) se descarga en la web con tu sesión iniciada: ${ctx.origin}/facturas/${invoice.id}/pdf\nEl enlace no sirve para otra persona.`);
+    if (!invoice || (invoice.status !== INVOICE_STATUS.SIMULADO && invoice.status !== INVOICE_STATUS.AUTORIZADO)) return showMenu(ctx);
+    ctx.say(`El PDF (${invoice.status === INVOICE_STATUS.AUTORIZADO ? `CAE ${invoice.cae}${invoice.arcaEnv === "PRODUCCION" ? "" : ", homologación sin validez fiscal"}` : "simulación, sin validez fiscal"}) se descarga en la web con tu sesión iniciada: ${ctx.origin}/facturas/${invoice.id}/pdf\nEl enlace no sirve para otra persona.`);
     ctx.buttons("¿Algo más?", [{ title: T.menu, a: "menu" }]);
   },
   { readOnly: true },
@@ -923,4 +985,14 @@ on("f.op.sel", async (ctx, id) => {
     taxpayerId: invoice.taxpayerId,
   };
   return actions["s.cuerpo"](ctx);
+});
+
+/** Factura pedida a ARCA sin respuesta: se consulta ese número antes de cualquier reintento. */
+on("f.verificar", async (ctx, id) => {
+  const r = id ? await verifyInvoice(ctx.user, id) : { ok: false, message: "No encontramos la factura." };
+  ctx.say(r.message);
+  ctx.buttons("¿Algo más?", [
+    { title: "Ver comprobantes", a: "f.ver" },
+    { title: T.menu, a: "menu" },
+  ]);
 });

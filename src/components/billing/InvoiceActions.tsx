@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionForm, useActionForm } from "@/components/ActionForm";
-import { deleteDraftAction, duplicateAction, emitInvoiceAction, type SimpleState } from "@/modules/billing/actions";
+import { deleteDraftAction, duplicateAction, emitInvoiceAction, type SimpleState, verifyInvoiceAction } from "@/modules/billing/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Feedback } from "@/components/forms";
 
@@ -54,6 +54,18 @@ export function DuplicateButton({ invoiceId }: { invoiceId: string }) {
       >
         Crear borrador a partir de esta
       </button>
+    </ActionForm>
+  );
+}
+
+/** Consulta en ARCA una factura que quedó pendiente (se perdió la respuesta). No vuelve a emitir. */
+export function VerifyArcaButton({ invoiceId }: { invoiceId: string }) {
+  const [state, action] = useActionForm<SimpleState>(verifyInvoiceAction, {});
+  return (
+    <ActionForm form={action} className="space-y-2">
+      <input type="hidden" name="invoiceId" value={invoiceId} />
+      <SubmitButton pendingText="Consultando ARCA…">Verificar con ARCA</SubmitButton>
+      <Feedback state={state} />
     </ActionForm>
   );
 }

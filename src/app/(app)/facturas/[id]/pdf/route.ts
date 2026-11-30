@@ -12,12 +12,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   const { id } = await params;
   const invoice = await getAuthorizedInvoice(user, id);
-  if (!invoice || invoice.source !== INVOICE_SOURCE.FACTURADOR || invoice.status !== INVOICE_STATUS.SIMULADO) {
+  if (!invoice || invoice.source !== INVOICE_SOURCE.FACTURADOR || ![INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO].includes(invoice.status as "SIMULADO")) {
     return new Response("No encontrado", { status: 404 });
   }
 
   const bytes = await buildInvoicePdf(invoice);
-  const file = `factura-demo-${invoice.invoiceType ?? "C"}-${String(invoice.pointOfSale ?? 1).padStart(5, "0")}-${String(
+  const file = `${invoice.status === INVOICE_STATUS.AUTORIZADO ? (invoice.arcaEnv === "PRODUCCION" ? "factura" : "factura-homologacion") : "factura-demo"}-${invoice.invoiceType ?? "C"}-${String(invoice.pointOfSale ?? 1).padStart(5, "0")}-${String(
     invoice.number ?? 0,
   ).padStart(8, "0")}.pdf`;
 

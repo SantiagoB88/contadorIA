@@ -15,6 +15,8 @@ import { formatARS, lineSubtotalCents, parseAmountToCents, parseQuantityMilli } 
 import type { CurrentUser } from "@/lib/auth";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { getInvoiceProvider, type IssueResult } from "@/providers/invoice";
+import { wsfeFor } from "@/providers/arca/wsfe-setup";
+import { arcaAuthorizedMessage, emitWithArca, PENDING_MESSAGE, verifyPendingInvoice } from "./arca-emit";
 
 // Facturador propio. Todo el cálculo y las reglas viven acá; las pantallas solo muestran.
 // Sin dependencias de Next, para poder probarlo con `npm run verify`.
@@ -345,8 +347,16 @@ async function reconcileStale(invoiceId: string) {
     include: { invoice: true },
   });
   for (const attempt of stale) {
-    const finished = [INVOICE_STATUS.SIMULADO, INVOICE_STATUS.RECHAZADO].includes(
-      attempt.invoice.status as "SIMULADO" | "RECHAZADO",
+    // Con ARCA: si ya se pidió el CAE, pudo haber quedado autorizada → "Pendiente de verificación" (nunca borrador).
+    if (attempt.invoice.arcaRequestedAt && attempt.invoice.status === INVOICE_STATUS.EN_PROCESO) {
+      await prisma.$transaction([
+        prisma.invoiceAttempt.update({ where: { id: attempt.id }, data: { status: "COMPLETADO", resultStatus: INVOICE_STATUS.PENDIENTE_VERIFICACION } }),
+        prisma.invoice.updateMany({ where: { id: invoiceId, status: INVOICE_STATUS.EN_PROCESO }, data: { status: INVOICE_STATUS.PENDIENTE_VERIFICACION } }),
+      ]);
+      continue;
+    }
+    const finished = ([INVOICE_STATUS.SIMULADO, INVOICE_STATUS.RECHAZADO, INVOICE_STATUS.AUTORIZADO, INVOICE_STATUS.PENDIENTE_VERIFICACION] as string[]).includes(
+      attempt.invoice.status,
     );
     await prisma.$transaction([
       prisma.invoiceAttempt.update({
@@ -367,7 +377,14 @@ async function reconcileStale(invoiceId: string) {
   }
 }
 
-function resultMessage(status: string | null, invoice: { invoiceType: string | null; pointOfSale: number | null; number: number | null; rejectionReason?: string | null }) {
+function resultMessage(
+  status: string | null,
+  invoice: { invoiceType: string | null; pointOfSale: number | null; number: number | null; rejectionReason?: string | null; cae?: string | null; caeDueDate?: string | null; arcaEnv?: string | null },
+) {
+  if (status === INVOICE_STATUS.AUTORIZADO) {
+    return arcaAuthorizedMessage({ pointOfSale: invoice.pointOfSale, number: invoice.number, cae: invoice.cae ?? null, caeDueDate: invoice.caeDueDate ?? null, arcaEnv: invoice.arcaEnv ?? null });
+  }
+  if (status === INVOICE_STATUS.PENDIENTE_VERIFICACION) return PENDING_MESSAGE;
   if (status === INVOICE_STATUS.SIMULADO) {
     return `Factura emitida en simulación: ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)}.`;
   }
@@ -386,9 +403,11 @@ export async function emitInvoice(
   simulateRejection: boolean,
 ): Promise<BillingResult> {
   if (!/^[\w-]{8,100}$/.test(idempotencyKey)) return { ok: false, message: "Pedido inválido. Recargá la página." };
-  const invoice = await getAuthorizedInvoice(user, invoiceId);
+  let invoice = await getAuthorizedInvoice(user, invoiceId);
   if (!invoice || invoice.source !== INVOICE_SOURCE.FACTURADOR) return { ok: false, message: "No encontramos la factura." };
   if (simulateRejection && APP_MODE !== "DEMO") return { ok: false, message: "El rechazo simulado solo existe en modo DEMO." };
+  const arca = wsfeFor(invoice.taxpayer.cuit);
+  if (simulateRejection && arca) return { ok: false, message: "El rechazo simulado no existe cuando el emisor factura con ARCA." };
 
   await reconcileStale(invoice.id);
 
@@ -405,11 +424,11 @@ export async function emitInvoice(
   const previous = async (): Promise<BillingResult | null> => {
     const attempt = await prisma.invoiceAttempt.findUnique({ where: uniqueKey, include: { invoice: true } });
     if (!attempt) return null;
-    if (attempt.requestHash !== hash || attempt.invoiceId !== invoice.id) {
+    if (attempt.requestHash !== hash || attempt.invoiceId !== invoiceId) {
       return { ok: false, message: "Esta clave de emisión ya se usó para otro pedido. Recargá la página." };
     }
     if (attempt.status === "COMPLETADO") {
-      return { ok: true, message: resultMessage(attempt.resultStatus, attempt.invoice), invoiceId: invoice.id };
+      return { ok: attempt.resultStatus === INVOICE_STATUS.SIMULADO || attempt.resultStatus === INVOICE_STATUS.AUTORIZADO, message: resultMessage(attempt.resultStatus, attempt.invoice), invoiceId };
     }
     if (attempt.status === "EN_PROCESO") {
       return { ok: false, message: "La emisión ya está en proceso. Actualizá la página en unos segundos." };
@@ -419,6 +438,13 @@ export async function emitInvoice(
 
   const repeated = await previous();
   if (repeated) return repeated;
+
+  // Pedida a ARCA sin respuesta: antes de volver a emitir se consulta si quedó autorizada.
+  if (invoice.status === INVOICE_STATUS.PENDIENTE_VERIFICACION) {
+    const verified = await verifyPendingInvoice(invoice, user.id);
+    if (verified.status !== INVOICE_STATUS.BORRADOR) return { ok: verified.ok, message: verified.message, invoiceId: invoice.id };
+    invoice = (await getAuthorizedInvoice(user, invoiceId))!;
+  }
 
   if (invoice.status !== INVOICE_STATUS.BORRADOR) {
     return { ok: false, message: `La factura no está en borrador. ${resultMessage(invoice.status, invoice)}` };
@@ -464,6 +490,16 @@ export async function emitInvoice(
       return { ok: false, message: "La factura ya se está emitiendo o ya fue emitida. Actualizá la página." };
     }
     throw err;
+  }
+
+  // 2a. Emisor habilitado para ARCA (WSFEv1): CAE real (en homologación, de prueba).
+  if (arca) {
+    const r = await emitWithArca(invoice, arca, user.id);
+    await prisma.invoiceAttempt.update({
+      where: { id: attemptId },
+      data: r.status === INVOICE_STATUS.BORRADOR ? { status: "FALLIDO", error: r.message.slice(0, 300) } : { status: "COMPLETADO", resultStatus: r.status },
+    });
+    return { ok: r.ok, message: r.message, invoiceId: invoice.id };
   }
 
   // 2. Llamar al proveedor fuera de cualquier transacción.
@@ -558,4 +594,12 @@ export async function findSavedRecipient(taxpayerId: string, docType: string, do
 export async function listRecipients(taxpayerId: string) {
   const rows = await prisma.invoiceRecipient.findMany({ where: { taxpayerId }, take: 200 });
   return rows.sort((a, b) => recipientLabel(a).localeCompare(recipientLabel(b), "es"));
+}
+
+/** "Verificar con ARCA" de una factura pendiente (web y bot). */
+export async function verifyInvoice(user: CurrentUser, invoiceId: string): Promise<BillingResult> {
+  const invoice = await getAuthorizedInvoice(user, invoiceId);
+  if (!invoice) return { ok: false, message: "No encontramos la factura." };
+  const r = await verifyPendingInvoice(invoice, user.id);
+  return { ok: r.ok, message: r.message, invoiceId: invoice.id };
 }

@@ -13,6 +13,9 @@ export const INVOICE_STATUS = {
   EN_PROCESO: "EN_PROCESO",
   SIMULADO: "SIMULADO",
   RECHAZADO: "RECHAZADO",
+  // ARCA (WSFEv1): autorizada con CAE, o pedida sin respuesta (hay que consultar a ARCA antes de reintentar).
+  AUTORIZADO: "AUTORIZADO",
+  PENDIENTE_VERIFICACION: "PENDIENTE_VERIFICACION",
 } as const;
 
 
@@ -34,6 +37,8 @@ export const STATUS_LABEL: Record<string, string> = {
   EN_PROCESO: "En proceso",
   SIMULADO: "Emitida (simulación)",
   RECHAZADO: "Rechazada",
+  AUTORIZADO: "Autorizada por ARCA (con CAE)",
+  PENDIENTE_VERIFICACION: "Pendiente de verificación con ARCA",
 };
 
 export const DOC_TYPE_LABEL: Record<string, string> = {

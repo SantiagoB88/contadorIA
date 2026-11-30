@@ -13,6 +13,7 @@ import {
   MAX_ITEMS,
   saveDraft,
   type DraftInput,
+  verifyInvoice,
 } from "./service";
 
 export type DraftFormState = {
@@ -74,6 +75,17 @@ async function emitInvoiceActionAccion(_prev: SimpleState, formData: FormData): 
   revalidatePath(`/facturas/${invoiceId}`);
   return { ok: result.ok, message: result.message };
 }
+
+async function verifyInvoiceActionAccion(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const user = await requireUser();
+  if (!(await hasModule(user, "FACTURACION"))) return { ok: false, message: notInPlan("FACTURACION") };
+  const invoiceId = str(formData, "invoiceId");
+  const result = await verifyInvoice(user, invoiceId);
+  refresh();
+  revalidatePath(`/facturas/${invoiceId}`);
+  return { ok: result.ok, message: result.message };
+}
+export const verifyInvoiceAction = demoAction(verifyInvoiceActionAccion);
 
 async function deleteDraftActionAccion(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
   const user = await requireUser();

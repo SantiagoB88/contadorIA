@@ -7,6 +7,8 @@ const TONE: Record<string, Tone> = {
   SIMULADO: "success",
   RECHAZADO: "danger",
   VERIFICADO: "success",
+  AUTORIZADO: "success",
+  PENDIENTE_VERIFICACION: "warning",
 };
 
 export function InvoiceStatusBadge({ status }: { status: string }) {

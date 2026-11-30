@@ -289,9 +289,17 @@ model Invoice {
   number                Int? // numeración interna de la simulación, no fiscal
   issuedAt              DateTime?
   rejectionReason       String?
+  // Autorización de ARCA (WSFEv1). Solo en comprobantes emitidos contra ARCA; en la simulación quedan vacíos.
+  arcaEnv               String? // HOMOLOGACION | PRODUCCION
+  cae                   String?
+  caeDueDate            String? // YYYY-MM-DD
+  arcaResult            String? // A (aprobado) | R (rechazado) | P (parcial)
+  arcaObservations      String?
+  arcaRequestedAt       DateTime? // cuándo se pidió el CAE (si se perdió la respuesta, se consulta antes de reintentar)
   items                 InvoiceItem[]
   attempts              InvoiceAttempt[]
 
+  @@unique([taxpayerId, arcaEnv, pointOfSale, invoiceType, number])
   @@index([taxpayerId, issueDate])
   @@index([taxpayerId, source, status])
 }
@@ -611,4 +619,12 @@ model PadronCheck {
   requestedById    String?
 
   @@index([studyId, cuit, checkedAt])
+}
+
+// Bloqueo corto por emisor, punto de venta y tipo de comprobante para pedir el CAE de a uno (ARCA exige numeración
+// correlativa: dos pedidos a la vez tomarían el mismo número). Sirve también con más de un proceso del servidor.
+model ArcaLock {
+  key       String   @id
+  holder    String
+  expiresAt DateTime
 }

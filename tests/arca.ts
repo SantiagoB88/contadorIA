@@ -11,6 +11,7 @@ import { arcaPeriod, parsePersona, taxConditionOf } from "@/providers/arca/padro
 import { arcaCredentials, missingArcaConfig } from "@/providers/arca/config";
 import { classifyPersona, PADRON_STATUS } from "@/modules/fiscal/padron";
 import { withArcaMonth, parseStartDate } from "@/modules/taxpayers/start-date";
+import { parseCaeResponse } from "@/providers/arca/wsfe";
 
 let passed = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -151,6 +152,19 @@ async function main() {
     assert.equal(parseStartDate(withArcaMonth("31", "2018-02")), null); // no existe
     assert.equal(parseStartDate(withArcaMonth("15/04/2018", "2018-03")), "2018-04-15"); // fecha completa: se respeta
     assert.equal(withArcaMonth("7", null), "7");
+  });
+
+  await check("WSFEv1: respuesta aprobada con CAE y vencimiento; rechazo con errores y observaciones", () => {
+    const wrap = (inner: string) =>
+      `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><FECAESolicitarResponse xmlns="http://ar.gov.afip.dif.FEV1/"><FECAESolicitarResult>${inner}</FECAESolicitarResult></FECAESolicitarResponse></soap:Body></soap:Envelope>`;
+    const ok = parseCaeResponse(
+      wrap("<FeCabResp><Cuit>20111111112</Cuit><PtoVta>3</PtoVta><CbteTipo>11</CbteTipo><Resultado>A</Resultado></FeCabResp><FeDetResp><FECAEDetResponse><Concepto>2</Concepto><CbteDesde>7</CbteDesde><CbteHasta>7</CbteHasta><Resultado>A</Resultado><CAE>75123456789012</CAE><CAEFchVto>20261210</CAEFchVto></FECAEDetResponse></FeDetResp>"),
+    );
+    assert.deepEqual(ok, { result: "A", cae: "75123456789012", caeDueDate: "2026-12-10", observations: [] });
+    const bad = parseCaeResponse(
+      wrap("<FeCabResp><Resultado>R</Resultado></FeCabResp><FeDetResp><FECAEDetResponse><Resultado>R</Resultado><Observaciones><Obs><Code>10015</Code><Msg>Documento invalido</Msg></Obs></Observaciones></FECAEDetResponse></FeDetResp><Errors><Err><Code>10016</Code><Msg>Numero fuera de orden</Msg></Err></Errors>"),
+    );
+    assert.ok(bad.result !== "A" && bad.errors[0].code === "10016" && bad.observations[0].code === "10015");
   });
 
   console.log(`\n${passed} verificaciones de ARCA OK`);

@@ -9,7 +9,7 @@ import { formatDateAR, formatDateTimeAR } from "@/lib/dates";
 import { formatARS, formatQuantity } from "@/lib/money";
 import { formatInvoiceNumber, getAuthorizedInvoice } from "@/modules/billing/service";
 import { InvoiceStatusBadge } from "@/components/billing/InvoiceStatusBadge";
-import { DeleteDraftButton, DuplicateButton, EmitPanel } from "@/components/billing/InvoiceActions";
+import { DeleteDraftButton, DuplicateButton, EmitPanel, VerifyArcaButton } from "@/components/billing/InvoiceActions";
 import { Card, Notice, PageHeader } from "@/components/ui";
 
 export const metadata = { title: "Factura · ContadorIA" };
@@ -55,6 +55,22 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
       {invoice.status === INVOICE_STATUS.RECHAZADO && (
         <Notice tone="danger" title="Emisión rechazada">
           {invoice.rejectionReason ?? "Sin detalle."} No suma en los totales.
+        </Notice>
+      )}
+      {invoice.status === INVOICE_STATUS.AUTORIZADO && (
+        <Notice tone={invoice.arcaEnv === "PRODUCCION" ? "info" : "warning"} title={invoice.arcaEnv === "PRODUCCION" ? "Autorizada por ARCA" : "Autorizada en homologación (prueba de ARCA)"}>
+          CAE <strong>{invoice.cae}</strong> · vence el {invoice.caeDueDate ? formatDateAR(invoice.caeDueDate) : "—"} · punto de venta {invoice.pointOfSale} · número {invoice.number}.
+          {invoice.arcaEnv !== "PRODUCCION" && " Es una emisión de prueba en el ambiente de homologación: no tiene validez fiscal ni suma en tus ingresos."}
+          {invoice.arcaObservations && <span className="mt-1 block text-xs">Observaciones de ARCA: {invoice.arcaObservations}</span>}
+        </Notice>
+      )}
+      {invoice.status === INVOICE_STATUS.PENDIENTE_VERIFICACION && (
+        <Notice tone="warning" title="Pendiente de verificación con ARCA">
+          Pedimos el CAE (número {invoice.number}) y ARCA no respondió a tiempo: pudo haber quedado autorizada. Antes de volver a
+          emitirla hay que consultarla.
+          <div className="mt-3">
+            <VerifyArcaButton invoiceId={invoice.id} />
+          </div>
         </Notice>
       )}
       {invoice.status === INVOICE_STATUS.EN_PROCESO && (
@@ -148,6 +164,14 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
 
       {!isDraft && invoice.status !== INVOICE_STATUS.EN_PROCESO && (
         <div className="flex flex-wrap gap-3">
+          {invoice.status === INVOICE_STATUS.AUTORIZADO && (
+            <a
+              href={`/facturas/${invoice.id}/pdf`}
+              className="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-700"
+            >
+              Descargar PDF{invoice.arcaEnv === "PRODUCCION" ? "" : " (homologación)"}
+            </a>
+          )}
           {invoice.status === INVOICE_STATUS.SIMULADO && (
             <a
               href={`/facturas/${invoice.id}/pdf`}
