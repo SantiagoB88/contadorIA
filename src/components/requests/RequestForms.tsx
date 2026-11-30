@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionForm, useActionForm } from "@/components/ActionForm";
 import type { FormState } from "@/modules/admin/actions";
 import { createRequestAction, informPaymentAction, replyAction, updateRequestAction } from "@/modules/requests/actions";
-import { documentVisibilityAction, uploadDocumentsAction } from "@/modules/documents/actions";
+import { deleteDocumentAction, documentVisibilityAction, replaceDocumentAction, uploadDocumentsAction } from "@/modules/documents/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Feedback, FieldError } from "@/components/forms";
 import { inputClass, labelClass } from "@/components/ui";
@@ -395,5 +395,46 @@ export function DocumentVisibilityButton({ documentId, visibility }: { documentI
       </button>
       {state.message && !state.ok && <span className="ml-2 text-xs text-red-700">{state.message}</span>}
     </ActionForm>
+  );
+}
+
+/** Corregir un archivo de la ficha subido por error: reemplazarlo o borrarlo, siempre con motivo. */
+export function DocumentCorrectionForms({ documentId, fileName }: { documentId: string; fileName: string }) {
+  const [replaced, replaceAction] = useActionForm<FormState>(replaceDocumentAction, {});
+  const [deleted, deleteAction] = useActionForm<FormState>(deleteDocumentAction, {});
+  const re = replaced.fieldErrors ?? {};
+  const de = deleted.fieldErrors ?? {};
+  return (
+    <details className="w-full text-left sm:w-72">
+      <summary className="cursor-pointer text-sm font-medium text-brand-700 hover:underline sm:text-right">Corregir</summary>
+      <div className="mt-2 space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <ActionForm form={replaceAction} className="space-y-2">
+          <p className="text-xs font-semibold text-slate-700">Reemplazar por el archivo correcto</p>
+          <input type="hidden" name="documentId" value={documentId} />
+          <label htmlFor={`rep-file-${documentId}`} className="sr-only">Archivo correcto para {fileName}</label>
+          <input id={`rep-file-${documentId}`} name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" className="block w-full text-xs" {...errorProps("file", re)} />
+          <FieldError id="file-error" message={re.file} />
+          <label htmlFor={`rep-reason-${documentId}`} className="block text-xs text-slate-600">Motivo</label>
+          <input id={`rep-reason-${documentId}`} name="reason" maxLength={300} defaultValue={replaced.values?.reason ?? ""} className={inputClass} {...errorProps("reason", re)} />
+          <FieldError id="reason-error" message={re.reason} />
+          <SubmitButton pendingText="Reemplazando…">Reemplazar</SubmitButton>
+          <Feedback state={replaced} />
+        </ActionForm>
+        <ActionForm form={deleteAction} className="space-y-2 border-t border-slate-200 pt-3">
+          <p className="text-xs font-semibold text-red-800">Borrar (no se puede deshacer)</p>
+          <input type="hidden" name="documentId" value={documentId} />
+          <label htmlFor={`del-reason-${documentId}`} className="block text-xs text-slate-600">Motivo</label>
+          <input id={`del-reason-${documentId}`} name="reason" maxLength={300} defaultValue={deleted.values?.reason ?? ""} className={inputClass} {...errorProps("reason", de)} />
+          <FieldError id="reason-error" message={de.reason} />
+          <label className="flex items-start gap-2 text-xs text-slate-700">
+            <input type="checkbox" name="confirm" value="si" className="mt-0.5" />
+            Sí, borrar {fileName}
+          </label>
+          <FieldError id="confirm-error" message={de.confirm} />
+          <SubmitButton pendingText="Borrando…">Borrar</SubmitButton>
+          <Feedback state={deleted} />
+        </ActionForm>
+      </div>
+    </details>
   );
 }

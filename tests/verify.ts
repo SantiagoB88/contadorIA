@@ -69,6 +69,8 @@ import {
   setDocumentVisibility,
   storeFiles,
   uploadTaxpayerDocuments,
+  replaceDocumentFile,
+  deleteDocument,
   type UploadFile,
 } from "@/modules/documents/service";
 import {
@@ -2518,6 +2520,38 @@ async function main() {
       assert.equal((await listInbox(admin, { q: stamp, page: 99 })).page, 2); // una página que no existe muestra la última
     } finally {
       await prisma.serviceRequest.deleteMany({ where: { subject: { startsWith: stamp } } });
+    }
+  });
+  await check("D5. archivo subido por error: se reemplaza o se borra con motivo; los adjuntos de solicitudes no", async () => {
+    const pdf = (text: string): UploadFile => ({ name: `${text}.pdf`, type: "application/pdf", bytes: new TextEncoder().encode(`%PDF-1.4\n% ${text}\n%%EOF\n`) });
+    const up = await uploadTaxpayerDocuments(admin, ana.id, [pdf("equivocado")], { category: "CONSTANCIA", visibility: "CLIENTE", note: "" });
+    assert.ok(up.ok, up.message);
+    const doc = await prisma.document.findFirstOrThrow({ where: { taxpayerId: ana.id, fileName: "equivocado.pdf" }, orderBy: { createdAt: "desc" } });
+    // Sin motivo o sin archivo válido no cambia nada.
+    const bad = await replaceDocumentFile(admin, doc.id, { name: "x.pdf", type: "application/pdf", bytes: new TextEncoder().encode("<html>") }, "");
+    assert.ok(!bad.ok && bad.fieldErrors?.reason && bad.fieldErrors?.file);
+    await assert.rejects(() => replaceDocumentFile(clienteA, doc.id, pdf("correcto"), "Me equivoqué de archivo"));
+    const rep = await replaceDocumentFile(admin, doc.id, pdf("correcto"), "Me equivoqué de archivo");
+    assert.ok(rep.ok, rep.message);
+    const after = await prisma.document.findUniqueOrThrow({ where: { id: doc.id } });
+    assert.equal(after.fileName, "correcto.pdf");
+    assert.equal(after.visibility, "CLIENTE");
+    assert.equal(await storage.get(doc.storageKey), null); // el archivo anterior se borró
+    assert.match((await readDocumentBytes(after))!.toString(), /correcto/);
+    assert.ok(await getAuthorizedDocument(clienteA, doc.id)); // el cliente ve el nuevo
+    // Borrar: pide confirmación y motivo; después nadie lo puede descargar.
+    assert.ok(!(await deleteDocument(admin, doc.id, "Ya no corresponde", false)).ok);
+    assert.ok((await deleteDocument(admin, doc.id, "Ya no corresponde", true)).ok);
+    assert.equal(await getAuthorizedDocument(admin, doc.id), null);
+    assert.equal(await storage.get(after.storageKey), null);
+    const audit = await prisma.auditEvent.findMany({ where: { entityId: doc.id, action: { in: ["DOCUMENT_REPLACE", "DOCUMENT_DELETE"] } } });
+    assert.equal(audit.length, 2);
+    assert.ok(audit.every((a) => /Motivo:/.test(a.detail ?? "")));
+    // Un adjunto de una solicitud no se puede borrar ni reemplazar.
+    const attachment = await prisma.document.findFirst({ where: { studyId: admin.studyId, messageId: { not: null } } });
+    if (attachment) {
+      assert.ok(!(await deleteDocument(admin, attachment.id, "Prueba de adjunto", true)).ok);
+      assert.ok(!(await replaceDocumentFile(admin, attachment.id, pdf("otro"), "Prueba de adjunto")).ok);
     }
   });
   await check("R5. el mismo evento de WhatsApp dos veces a la vez: una sola solicitud y las dos respuestas dan el mismo número", async () => {

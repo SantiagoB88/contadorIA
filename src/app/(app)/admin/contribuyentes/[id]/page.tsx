@@ -16,7 +16,7 @@ import { getCategoryHistory } from "@/modules/fiscal/category";
 import { getDebtSummary } from "@/modules/fiscal/obligations";
 import { listDocuments, formatBytes } from "@/modules/documents/service";
 import { listRequestsForUser } from "@/modules/requests/service";
-import { DocumentUploadForm, DocumentVisibilityButton } from "@/components/requests/RequestForms";
+import { DocumentCorrectionForms, DocumentUploadForm, DocumentVisibilityButton } from "@/components/requests/RequestForms";
 import { RequestList, docCategoryLabel } from "@/components/requests/RequestViews";
 import { DOC_CATEGORY_LABEL } from "@/lib/constants";
 import { PadronCard } from "@/components/fiscal/PadronCard";
@@ -236,6 +236,7 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
                       {d.visibility === "CLIENTE" ? "Lo ve el cliente" : "Solo el estudio"}
                     </Badge>
                     {d.message?.visibility !== "INTERNA" && <DocumentVisibilityButton documentId={d.id} visibility={d.visibility} />}
+                    {!d.message && <DocumentCorrectionForms documentId={d.id} fileName={d.fileName} />}
                   </div>
                 </li>
               ))}

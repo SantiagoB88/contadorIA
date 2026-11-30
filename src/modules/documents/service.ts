@@ -279,3 +279,89 @@ export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / (1024 * 1024)).toLocaleString("es-AR", { maximumFractionDigits: 1 })} MB`;
 }
+
+// ───────────── Corregir un archivo subido por error ─────────────
+// Solo documentos cargados en la ficha. Los adjuntos de una solicitud son parte de la conversación (y pudieron haber
+// llegado al cliente por WhatsApp o correo): para esos está "Dejar de compartir".
+// Siempre con motivo; queda en la auditoría el nombre y la huella (sha256) del archivo anterior.
+
+async function correctableDocument(admin: CurrentUser, documentId: string) {
+  assertAdmin(admin);
+  const doc = await prisma.document.findFirst({ where: { id: documentId, studyId: admin.studyId }, include: { taxpayer: true } });
+  if (!doc) return { ok: false as const, message: "El documento no existe en tu estudio." };
+  if (doc.messageId) return { ok: false as const, message: "Es un adjunto de una solicitud: no se puede borrar ni reemplazar. Podés dejar de compartirlo." };
+  return { ok: true as const, doc };
+}
+
+function checkReason(reason: string): string | null {
+  const r = reason.trim();
+  if (r.length < 5) return "Contá brevemente por qué (al menos 5 caracteres).";
+  if (r.length > 300) return "Máximo 300 caracteres.";
+  return null;
+}
+
+/** Reemplaza el archivo de un documento (mismo documento, misma categoría y visibilidad). */
+export async function replaceDocumentFile(admin: CurrentUser, documentId: string, file: UploadFile | undefined, reason: string): Promise<ServiceResult> {
+  const found = await correctableDocument(admin, documentId);
+  if (!found.ok) return found;
+  const { doc } = found;
+  const fieldErrors: Record<string, string> = {};
+  const reasonError = checkReason(reason);
+  if (reasonError) fieldErrors.reason = reasonError;
+  const checked = file ? checkFile(file) : ({ ok: false, message: "Elegí el archivo correcto." } as const);
+  if (!checked.ok) fieldErrors.file = checked.message;
+  if (Object.keys(fieldErrors).length > 0 || !checked.ok) return { ok: false, message: "Revisá los campos marcados.", fieldErrors };
+
+  const [stored] = await storeFiles([checked.file]);
+  try {
+    await prisma.$transaction([
+      prisma.document.update({
+        where: { id: doc.id },
+        data: { storageKey: stored.storageKey, fileName: stored.fileName, mimeType: stored.mimeType, sizeBytes: stored.bytes.length, sha256: stored.sha256 },
+      }),
+      prisma.auditEvent.create({
+        data: {
+          studyId: admin.studyId,
+          actorId: admin.id,
+          action: "DOCUMENT_REPLACE",
+          entity: "Document",
+          entityId: doc.id,
+          detail: `${doc.taxpayer.name}: ${doc.fileName} (sha256 ${doc.sha256.slice(0, 12)}…) → ${stored.fileName}. Motivo: ${reason.trim()}`,
+        },
+      }),
+    ]);
+  } catch (err) {
+    await discardStored([stored]);
+    throw err;
+  }
+  await storage.remove(doc.storageKey).catch(() => undefined); // el anterior ya no lo referencia nadie
+  return { ok: true, message: `Listo: reemplazado por ${stored.fileName}.` };
+}
+
+/** Borra un documento cargado por error (la fila y el archivo). */
+export async function deleteDocument(admin: CurrentUser, documentId: string, reason: string, confirmed: boolean): Promise<ServiceResult> {
+  const found = await correctableDocument(admin, documentId);
+  if (!found.ok) return found;
+  const { doc } = found;
+  const fieldErrors: Record<string, string> = {};
+  const reasonError = checkReason(reason);
+  if (reasonError) fieldErrors.reason = reasonError;
+  if (!confirmed) fieldErrors.confirm = "Confirmá que querés borrarlo: no se puede deshacer.";
+  if (Object.keys(fieldErrors).length > 0) return { ok: false, message: "Revisá los campos marcados.", fieldErrors };
+
+  await prisma.$transaction([
+    prisma.document.delete({ where: { id: doc.id } }),
+    prisma.auditEvent.create({
+      data: {
+        studyId: admin.studyId,
+        actorId: admin.id,
+        action: "DOCUMENT_DELETE",
+        entity: "Document",
+        entityId: doc.id,
+        detail: `${doc.taxpayer.name}: ${doc.fileName} (sha256 ${doc.sha256.slice(0, 12)}…, ${doc.visibility === DOC_VISIBILITY.CLIENTE ? "lo veía el cliente" : "solo el estudio"}). Motivo: ${reason.trim()}`,
+      },
+    }),
+  ]);
+  await storage.remove(doc.storageKey).catch(() => undefined);
+  return { ok: true, message: `Se borró ${doc.fileName}.` };
+}
