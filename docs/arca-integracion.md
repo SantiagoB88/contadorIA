@@ -88,7 +88,7 @@
 
 Quién: Santiago o el contador, con **su** clave fiscal de persona física (WSASS no acepta la de una empresa). Nadie la comparte por chat.
 
-1. **Adherir WSASS**: ARCA con clave fiscal → *Administrador de Relaciones de Clave Fiscal* → *Adherir servicio* → ARCA → *Servicios interactivos* → **WSASS - Autogestión Certificados Homologación**. Cerrar sesión y volver a entrar: aparece WSASS en *Mis servicios*. (Manual: https://www.arca.gob.ar/ws/WSASS/WSASS_como_adherirse.pdf)
+1. **Adherir WSASS**: entrar a ARCA con clave fiscal → *Administrador de Relaciones de Clave Fiscal* → *Adherir servicio* → buscar **WSASS - Autogestión Certificados Homologación** y confirmarlo. Cerrar sesión y volver a entrar: tiene que aparecer en *Mis servicios*. El recorrido exacto de menús está en el manual oficial de adhesión: https://www.arca.gob.ar/ws/WSASS/WSASS_como_adherirse.pdf (no lo pudimos leer completo; confirmarlo ahí).
 2. **Generar la clave y el pedido en el VPS** (así la clave privada nunca sale del servidor). Reemplazar `20123456789` por el CUIT de quien hace el trámite:
    ```
    sudo mkdir -p /etc/contadorsmart/arca && cd /etc/contadorsmart/arca
@@ -99,13 +99,25 @@ Quién: Santiago o el contador, con **su** clave fiscal de persona física (WSAS
 3. **Crear el certificado**: WSASS → *Nuevo Certificado* → alias `contadoria-homo` → pegar el contenido de `homo.csr` → *Crear DN y Obtener Certificado*. Copiar el texto `-----BEGIN CERTIFICATE----- …` y guardarlo en el VPS como `/etc/contadorsmart/arca/homo.crt`.
 4. **Autorizar el servicio**: WSASS → *Crear Autorización a Servicio* → alias `contadoria-homo` → *CUIT representado*: el mismo CUIT → servicio **ws_sr_constancia_inscripcion** → *Crear Autorización de Acceso*. Para la factura C de homologación (entrega 6) repetir con el servicio **wsfe**.
 5. **Permisos** (solo el usuario del servicio lee la clave): `sudo chown -R contadorsmart:contadorsmart /etc/contadorsmart/arca && sudo chmod 700 /etc/contadorsmart/arca && sudo chmod 600 /etc/contadorsmart/arca/*` (`contadorsmart` es el usuario del servicio en systemd).
-6. **Variables** en `/etc/contadorsmart/contadorsmart.env` (`sudo nano /etc/contadorsmart/contadorsmart.env`): `ARCA_PADRON_ENV=HOMOLOGACION`, `ARCA_HOMO_CUIT`, `ARCA_HOMO_CERT=/etc/contadorsmart/arca/homo.crt`, `ARCA_HOMO_KEY=/etc/contadorsmart/arca/homo.key`, `ARCA_TA_DIR=/etc/contadorsmart/arca/ta`. Reiniciar el servicio.
-7. **Verificar**: en el VPS: `sudo bash -c 'set -a; . /etc/contadorsmart/contadorsmart.env; set +a; cd /opt/contadorsmart; sudo -E -u contadorsmart env PATH=$PATH npx tsx scripts/arca-diagnostico.ts'` (corre como el usuario del servicio, así el ticket queda guardado con el dueño correcto y la app lo reutiliza). Tiene que decir `WSAA: ticket de acceso OK` y mostrar los datos del CUIT del certificado. Después, en el bot: Categoría y límites → *Actualizar desde ARCA*.
+6. **Variables** en `/etc/contadorsmart/contadorsmart.env` (`nano /etc/contadorsmart/contadorsmart.env`): `ARCA_PADRON_ENV=HOMOLOGACION`, `ARCA_HOMO_CUIT` (el CUIT del certificado), `ARCA_HOMO_CERT=/etc/contadorsmart/arca/homo.crt`, `ARCA_HOMO_KEY=/etc/contadorsmart/arca/homo.key`, `ARCA_TA_DIR=/etc/contadorsmart/arca/ta`. Para la factura C de prueba, además: `ARCA_WSFE_ENV=HOMOLOGACION` y `ARCA_HOMO_PTO_VTA` (un punto de venta, por ejemplo `1`; en homologación no hace falta darlo de alta). Opcionales: `ARCA_WSFE_CUITS` (emisores habilitados, por defecto el CUIT del certificado) y `ARCA_WSFE_CONCEPTO` (1 productos, 2 servicios —por defecto—, 3 ambos). Reiniciar: `systemctl restart contadorsmart`.
+7. **Verificar** (en el VPS, como root): `bash -c 'set -a; . /etc/contadorsmart/contadorsmart.env; set +a; cd /opt/contadorsmart && runuser -p -u contadorsmart -- env HOME=/var/lib/contadorsmart node node_modules/tsx/dist/cli.mjs scripts/arca-diagnostico.ts'`. Corre como el usuario del servicio, así el ticket queda guardado con el dueño correcto y la app lo reutiliza. Tiene que decir `WSAA: ticket de acceso OK`, mostrar los datos del CUIT del certificado y, si configuraste la factura, `última Factura C autorizada = N`. Después, en el bot: Categoría y límites → *Actualizar desde ARCA*.
 
-Errores frecuentes: `cms.cert.untrusted` (el certificado no es de WSASS o es de producción), `coe.notAuthorized` (falta el paso 4), `xml.generationTime.invalid` (el reloj del servidor está corrido: revisar `timedatectl`), `Token malformado`/`cuitRepresentada` (el CUIT de `ARCA_HOMO_CUIT` no es el del certificado o no está en la autorización).
+Errores frecuentes: WSFE `600` (token: falta autorizar **wsfe** en WSASS o el CUIT emisor no está en la autorización), `cms.cert.untrusted` (el certificado no es de WSASS o es de producción), `coe.notAuthorized` (falta el paso 4), `xml.generationTime.invalid` (el reloj del servidor está corrido: revisar `timedatectl`), `Token malformado`/`cuitRepresentada` (el CUIT de `ARCA_HOMO_CUIT` no es el del certificado o no está en la autorización).
 
 ### Producción (más adelante, separado)
 
 - Certificado con *Administración de Certificados Digitales* (clave fiscal del CUIT del estudio) a partir de otro CSR generado en el VPS (`prod.key`/`prod.csr`), y en el *Administrador de Relaciones* asociarlo al servicio **ws_sr_constancia_inscripcion** (y a **wsfe** para facturar). Guías oficiales: https://www.arca.gob.ar/ws/documentacion/wsaa.asp.
 - Variables propias: `ARCA_PADRON_ENV=PRODUCCION`, `ARCA_PROD_CUIT`, `ARCA_PROD_CERT`, `ARCA_PROD_KEY`. Las de homologación no se mezclan.
 - Para emitir por cada cliente, cada contribuyente delega el web service de facturación en el CUIT del estudio (ver arriba) — entrega 6.
+
+## Factura C con WSFEv1 (30/11/2026)
+
+- Cliente propio (`src/providers/arca/wsfe.ts`): `FECompUltimoAutorizado`, `FECAESolicitar` y `FECompConsultar`, con el mismo certificado y ticket del WSAA (servicio `wsfe`).
+- Se activa por emisor: `ARCA_WSFE_ENV` + punto de venta + `ARCA_WSFE_CUITS`. Los demás contribuyentes siguen en simulación. En homologación solo se puede emitir para los CUIT autorizados en WSASS (normalmente, el propio).
+- Estados en pantalla y en el bot: **Borrador**, **Emitida (simulación)**, **Pendiente de verificación con ARCA**, **Rechazada** y **Autorizada por ARCA (con CAE)**. Se guardan punto de venta, número, CAE, vencimiento del CAE, resultado y observaciones.
+- **Respuesta perdida:** el número se guarda antes de pedir el CAE. Si ARCA no contesta, la factura queda *Pendiente de verificación* y, antes de reemitir, se consulta ese número con `FECompConsultar`: si ARCA la tiene con el mismo total, queda autorizada con ese CAE; si no, vuelve a borrador.
+- **Dos emisiones a la vez** para el mismo emisor y punto de venta: un bloqueo en la base (`ArcaLock`) las ordena; cada una toma el número siguiente.
+- Factura C: `ImpNeto = ImpTotal`, sin IVA discriminado; receptor CUIT (80), DNI (96) o sin identificar (99); `CondicionIVAReceptorId` según la condición del receptor (1 RI, 4 exento, 5 consumidor final, 6 monotributo). Concepto por defecto: servicios, con período del 1.º del mes a la fecha de la factura y vencimiento de pago igual a la fecha.
+- PDF con número, CAE y vencimiento; en homologación con marca "HOMOLOGACIÓN - SIN VALIDEZ FISCAL". **Pendiente:** el código QR de ARCA (RG 4892).
+- Las autorizadas en homologación **no suman** como ingresos.
+- Probado de verdad: `FEDummy` de homologación OK y `FECompUltimoAutorizado` con token falso → error 600 (formato correcto). **Falta** la autorización de `wsfe` en WSASS para pedir un CAE real de prueba.

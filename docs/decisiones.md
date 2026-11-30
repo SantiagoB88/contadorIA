@@ -120,3 +120,21 @@
 | Categoría de ARCA | Se muestra como "verificada en ARCA" junto a la registrada; no cambia `CategoryHistory` | Regla del proyecto: la categoría registrada solo la cambia el estudio. |
 | Inicio de actividad | Se pide en el alta (se puede dejar para después); si ARCA da año y mes, solo el día; nunca se supone el día 1 | Pedido del usuario. ARCA informa períodos AAAAMM. |
 | Padrón simulado | `ARCA_PADRON_ENV=SIMULADO` solo con `APP_MODE=DEMO`; textos marcados "DEMO: padrón simulado, no es ARCA" | Probar los recorridos sin certificado sin presentar datos inventados como de ARCA. |
+
+## Feedback de testing, entregas 2 a 6 (30/11/2026)
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Primer acceso | Correo con un único botón "Activar mi cuenta" (token `ACTIVAR_CUENTA`, 72 h, un uso). La página valida sin consumir; se consume al guardar la contraseña, que confirma el correo y abre la sesión | Propuesta de Fer: una URL + correo + contraseña temporal por WhatsApp confundía. El código por WhatsApp (propuesta de Santi) queda como alternativa futura. |
+| Cuenta sin activar | Contraseña aleatoria que nadie conoce + `mustChangePassword` sin vencimiento (distingue de la temporal del estudio) | No hay contraseña que filtrar por chat. Las cuentas existentes y los blanqueos del estudio siguen igual. |
+| Reenviar / corregir correo | Solo cuentas sin activar, desde el número vinculado; invalidan los enlaces anteriores; 3 correos cada 10 minutos (contados en la base) | El número vinculado prueba identidad; el límite sobrevive reinicios. |
+| Mi resumen | Abre el mes actual; el límite de categoría ya no se muestra ahí (tiene su propio período en Categoría y límites) | Pedido del testing: el mes elegido es para ver movimientos. |
+| Tres situaciones de facturación | Completo → importe (incluido $0); parcial con comprobantes → importe "(parcial)"; sin datos o parcial sin comprobantes → "No hay información disponible" (`period-text.ts`, compartido) | No mostrar ceros falsos. |
+| Período de categoría | Se mantiene la referencia de 12 meses hasta la fecha de corte, explicando el período, la antigüedad y que la recategorización oficial es semestral | Cambiar la regla de cálculo necesita validación del estudio. |
+| Documentos | Tres documentos en un toque; "Otro documento" con descripción; un pedido abierto del mismo tipo se devuelve en vez de duplicarse | Pedido del testing; evita tickets repetidos. |
+| Reintento de avisos | `retryNotice` reusa la misma fila de `OutboundMessage`, solo al número aún vinculado y con archivos aún compartidos | Reintentar sin crear otro pedido ni mandar a un chat equivocado. |
+| Mi estudio | Reemplaza "Mis solicitudes" y "Hablar con el estudio"; "Mis solicitudes" sigue funcionando desde botones viejos | Menú más corto, mismo sistema de solicitudes. |
+| WSFEv1 | Cliente propio; se habilita por emisor (`ARCA_WSFE_ENV`, `ARCA_WSFE_CUITS`), el resto sigue simulado; concepto por defecto servicios | En homologación solo se puede emitir para CUIT autorizados en WSASS. |
+| Número y respuesta perdida | Número = último autorizado + 1, guardado antes de pedir el CAE; sin respuesta → "Pendiente de verificación" y `FECompConsultar` antes de reemitir | Nunca emitir dos veces la misma venta. |
+| Concurrencia | Bloqueo en la base (`ArcaLock`, 60 s de vida) por ambiente + emisor + punto de venta + tipo | ARCA exige numeración correlativa; sirve con más de un proceso. |
+| Homologación | Las autorizadas en homologación no suman ingresos y el PDF dice "HOMOLOGACIÓN - SIN VALIDEZ FISCAL" | Son pruebas. |

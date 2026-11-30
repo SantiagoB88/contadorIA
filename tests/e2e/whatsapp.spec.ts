@@ -107,12 +107,13 @@ test("alta por chat → acceso inmediato → ingreso con contraseña temporal �
   await chat(page, email, /CUIT/);
   await chat(page, "20-12345678-0", /tendría que ser 6/);
   await chat(page, fakeCuit(), /A qué te dedicás/);
-  // Ya no se pregunta desde cuándo factura: después de la actividad viene el resumen.
-  await chat(page, "Servicios de prueba", /Revisá tus datos/);
+  // Después de la actividad se pide la fecha de inicio (se puede dejar para después).
+  await chat(page, "Servicios de prueba", /fecha de inicio de actividad/);
+  await tap(page, "La cargo después", /Revisá tus datos/);
   await tap(page, "Crear mi cuenta", /Creamos tu cuenta y vinculamos este WhatsApp/);
-  await expect(page.getByRole("button", { name: "Copiar contraseña" })).toBeVisible();
-  const credentials = await page.locator('[data-dir="out"]').filter({ hasText: "Contraseña temporal" }).last().innerText();
-  const temp = credentials.match(/Contraseña temporal: (\S+)/)![1];
+  // Ya no se da una contraseña por chat: se manda el correo con el botón "Activar mi cuenta".
+  await lastReply(page, new RegExp(`Te mandamos un correo a ${esc(email)} con el botón`));
+  await expect(conversation(page).getByText(/Contraseña temporal/)).toHaveCount(0);
   // CUIT nuevo en el estudio: acceso inmediato, sin esperar al administrador.
   await lastReply(page, /Ya tenés acceso a tu panel/);
 
@@ -123,27 +124,24 @@ test("alta por chat → acceso inmediato → ingreso con contraseña temporal �
   await expect(web.getByText(new RegExp(`${name} · CUIT`)).first()).toBeVisible();
   await expect(web.locator("li", { hasText: email }).getByText(/WhatsApp \+54 9 11/)).toBeVisible();
 
-  // 3. Con la sesión del estudio abierta, Ingresar avisa y deja entrar con la cuenta nueva.
-  await web.goto("/login");
-  await expect(web.getByText(/Ya ingresaste como/)).toBeVisible();
-  await web.getByRole("button", { name: /Cerrar sesión y entrar con otra cuenta/ }).click();
-  await web.waitForURL(/\/login$/, { waitUntil: "commit" });
-  await web.getByLabel(/^(Correo electrónico|Correo, CUIT o DNI)$/).fill(email);
-  // Copiada con un espacio de más (pasa al pegar): igual entra.
-  await web.getByLabel("Contraseña").fill(`${temp} `);
-  await web.getByRole("button", { name: "Ingresar" }).click();
-  await web.waitForURL(/\/perfil\?clave=temporal/, { waitUntil: "commit" });
-  await expect(web.getByText(/Estás usando una contraseña temporal/)).toBeVisible();
-  await web.getByLabel("Contraseña actual").fill(temp);
-  await web.getByLabel("Contraseña nueva", { exact: true }).fill("MiClave2026");
-  await web.getByLabel("Repetí la contraseña nueva").fill("MiClave2026");
-  await web.getByRole("button", { name: "Cambiar contraseña" }).click();
-  await expect(web.getByText("Contraseña actualizada.")).toBeVisible();
-  // El panel abre (sin ida y vuelta al ingreso) y muestra su contribuyente.
-  await web.goto("/dashboard");
-  await expect(web).toHaveURL(/\/dashboard/);
-  await expect(web.getByText(/Estás usando una contraseña temporal/)).toHaveCount(0);
+  // 3. El correo de activación (bandeja de prueba): un único botón que abre /activar. Abrir el enlace dos veces (como
+  // la vista previa de un correo) no lo consume; elegir la contraseña entra directo al panel.
+  await web.goto("/dev/correos");
+  const mail = web.locator("li, article, section", { hasText: "Activá tu cuenta de ContadorIA" }).filter({ hasText: email }).first();
+  const href = await mail.getByRole("link", { name: /\/activar\?token=/ }).first().getAttribute("href");
+  expect(href).toMatch(/\/activar\?token=/);
+  await web.context().clearCookies({ name: "cs_session" });
+  await web.goto(href!);
+  await expect(web.getByText(email)).toBeVisible();
+  await web.goto(href!);
+  await web.getByLabel("Tu contraseña").fill("MiClave2026");
+  await web.getByLabel("Repetila").fill("MiClave2026");
+  await web.getByRole("button", { name: "Activar y entrar" }).click();
+  await web.waitForURL(/\/dashboard/, { waitUntil: "commit" });
   await expect(web.getByRole("heading", { level: 1 })).toHaveText(name);
+  // El enlace no sirve dos veces.
+  await web.goto(href!);
+  await expect(web.getByText(/ya se usó, venció o fue reemplazado/)).toBeVisible();
   // Volver a ingresar con la contraseña nueva también funciona.
   await switchAccount(web, email, "MiClave2026");
   await expect(web.getByRole("heading", { level: 1 })).toHaveText(name);
@@ -152,17 +150,16 @@ test("alta por chat → acceso inmediato → ingreso con contraseña temporal �
 
   // 5. Ahora el bot muestra el menú y datos reales del contribuyente (sin facturación cargada: lo dice).
   await chat(page, "menu", new RegExp(`Estás consultando ${esc(name)}`));
-  await pick(page, "Mi resumen", /¿Qué período querés ver\?/);
-  await pick(page, "Este mes", /no cargó la facturación/);
+  await pick(page, "Mi resumen", /No hay información disponible para este período/);
   await chat(page, "menu", /¿Qué necesitás\?/);
   await pick(page, "Deudas y vencimientos", /¿Qué querés ver\?/);
-  await pick(page, "Próximos vencimientos", /no cargó información/);
+  await pick(page, "Próximos vencimientos", /Todavía no hay (vencimientos informados|una revisión de deudas)/);
 
   // 6. Crea una solicitud desde el bot, con un PDF adjunto, y la confirma.
   const body = `Necesito la constancia ${id}`;
   await chat(page, "menu", /¿Qué necesitás\?/);
-  await pick(page, "Mis solicitudes", /¿Qué querés ver\?/);
-  await pick(page, "Crear solicitud", /¿Sobre qué es\?/);
+  await pick(page, "Mi estudio", /¿Qué necesitás\?/);
+  await tap(page, "Nueva consulta", /¿Sobre qué es\?/);
   await pick(page, "Documentación", /Contame en un mensaje/);
   await chat(page, body, /¿Querés adjuntar un archivo/);
   await tap(page, "Adjuntar archivo", /Mandá el archivo/);
@@ -191,8 +188,8 @@ test("alta por chat → acceso inmediato → ingreso con contraseña temporal �
   // 8. Al chat llega el aviso; el cliente ve la respuesta y nunca la nota interna.
   await expect(conversation(page).getByText(new RegExp(`El estudio respondió tu solicitud ${code}`)).last()).toBeVisible({ timeout: 15_000 });
   await chat(page, "menu", /¿Qué necesitás\?/);
-  await pick(page, "Mis solicitudes", /¿Qué querés ver\?/);
-  await pick(page, "Ver abiertas", /Tus solicitudes abiertas/);
+  await pick(page, "Mi estudio", /¿Qué necesitás\?/);
+  await tap(page, "Ver mis solicitudes", /Solicitudes recientes de/);
   await pick(page, body.slice(0, 20), new RegExp(`Te la mandamos hoy ${id}`));
   await expect(conversation(page).getByText(`SECRETO-${id}`)).toHaveCount(0);
 
@@ -246,12 +243,12 @@ test("opción vencida, evento duplicado, falla del servidor y modo sin botones",
   await page.getByLabel("Simular una falla del servidor").selectOption("");
   await page.getByRole("button", { name: "Reintentar fallidos" }).click();
   await expect(page.getByText(/Reintentados: [1-9]/)).toBeVisible();
-  await newReply(page, beforeRetry, /¿Qué período querés ver\?/);
+  await newReply(page, beforeRetry, /Mi resumen de Ana Gómez · /);
 
   // Cliente sin botones: las opciones se ven numeradas y responder con el número equivale a tocarlas.
   await page.getByLabel("Ver como un cliente sin botones (opciones numeradas)").check();
-  await lastReply(page, /1\. Este mes/);
-  await chat(page, "1", /Resumen de Ana Gómez/);
+  await lastReply(page, /1\. Cambiar período/);
+  await chat(page, "1", /¿Qué período querés ver\?/);
 });
 
 test("restablecer la demo: solo el administrador; vuelve a los datos de ejemplo", async ({ page }) => {

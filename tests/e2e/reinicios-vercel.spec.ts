@@ -68,23 +68,31 @@ test("alta por chat y uso del panel con reinicios de Vercel en el medio", async 
   await chat(page, email, /CUIT/);
   await chat(page, fakeCuit(), /A qué te dedicás/);
   await recycle(page, "0");
-  // Ya no se pregunta desde cuándo factura: después de la actividad viene el resumen.
-  await chat(page, "Servicios de prueba", /Revisá tus datos/);
+  await chat(page, "Servicios de prueba", /fecha de inicio de actividad/);
+  await tap(page, "La cargo después", /Revisá tus datos/);
   await tap(page, "Crear mi cuenta", /Creamos tu cuenta/);
-  const credentials = (await outTexts(page)).filter((t) => t.includes("Contraseña temporal")).pop()!;
-  const temp = credentials.match(/Contraseña temporal: (\S+)/)![1];
+  expect((await outTexts(page)).some((t) => t.includes("Activar mi cuenta"))).toBe(true);
   await recycle(page);
   await page.reload();
-  await expect(conversation(page).getByText(/Contraseña temporal/).first()).toBeVisible();
+  await expect(conversation(page).getByText(/Activar mi cuenta/).first()).toBeVisible();
 
-  // Ingresa con la temporal, la cambia y recorre módulos con reinicios en el medio.
+  // Activa la cuenta con el enlace del correo (bandeja de la demo) y recorre módulos con reinicios en el medio.
   const web = await page.context().newPage();
-  await loginUI(web, email, temp, /\/perfil/);
-  await web.getByLabel("Contraseña actual").fill(temp);
-  await web.getByLabel("Contraseña nueva", { exact: true }).fill("MiClave2026");
-  await web.getByLabel("Repetí la contraseña nueva").fill("MiClave2026");
-  await web.getByRole("button", { name: "Cambiar contraseña" }).click();
-  await expect(web.getByText("Contraseña actualizada.")).toBeVisible();
+  await web.goto("/dev/correos");
+  const href = await web
+    .locator("li, article, section", { hasText: "Activá tu cuenta de ContadorIA" })
+    .filter({ hasText: email })
+    .first()
+    .getByRole("link", { name: /\/activar\?token=/ })
+    .first()
+    .getAttribute("href");
+  await web.context().clearCookies({ name: "cs_session" });
+  await recycle(web);
+  await web.goto(href!);
+  await web.getByLabel("Tu contraseña").fill("MiClave2026");
+  await web.getByLabel("Repetila").fill("MiClave2026");
+  await web.getByRole("button", { name: "Activar y entrar" }).click();
+  await web.waitForURL(/\/dashboard/, { waitUntil: "commit" });
   for (const ruta of ["/dashboard", "/facturas", "/solicitudes", "/documentos", "/perfil"]) {
     await recycle(web);
     await web.goto(ruta);

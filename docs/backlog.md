@@ -33,9 +33,14 @@
 - [ ] Ingresos Brutos (alcance a definir: docs/propuesta-ingresos-brutos.md)
 - [x] Integración con ARCA: cliente WSAA y padrón (ws_sr_constancia_inscripcion, getPersona_v2), ficha compartida y alta por CUIT (docs/arca-integracion.md)
 - [ ] ARCA: certificado de homologación (WSASS) y autorización a ws_sr_constancia_inscripcion → probar la consulta autenticada (trámite con clave fiscal)
-- [ ] ARCA: emisión de factura C con WSFEv1 en homologación (entrega 6 del feedback)
+- [x] ARCA: emisión de factura C con WSFEv1 en homologación (código y pruebas con doble; falta autorizar wsfe en WSASS)
+- [ ] ARCA: código QR (RG 4892) en el PDF de facturas autorizadas
+- [ ] ARCA: identificar al consumidor final por encima del umbral vigente antes de pedir el CAE
+- [ ] ARCA: concepto (productos/servicios) por factura en lugar de uno por configuración
 - [ ] ARCA: certificado de producción y delegación de cada cliente
-- [ ] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
+- [x] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
+- [ ] Probar la activación por correo real en un celular (SMTP y APP_URL en el VPS)
+- [ ] Recategorización: validar con el estudio el período oficial (semestral) y la regla para contribuyentes con menos de 12 meses
 - [ ] ARCA: límite de consultas por número en el alta (hoy se reutiliza 10 minutos por CUIT, sin tope por persona)
 - [ ] Solicitudes por WhatsApp: dos eventos idénticos exactamente a la vez pueden dar un error de clave duplicada en lugar de devolver la misma solicitud (el pedido de ayuda ya lo maneja)
 - [ ] Revisar `src/app/(app)/loading.tsx` (archivo local sin commitear): con él, la navegación a Movimientos no terminaba en la versión compilada

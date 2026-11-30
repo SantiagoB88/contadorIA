@@ -1,5 +1,17 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Feedback de testing, entregas 2 a 6 🟡 (30/11/2026, rama `feat/piloto-vps`)
+
+Detalle, configuración del VPS y guion de demo: `docs/entrega-feedback-testing.md`.
+
+- **2. Activación por correo:** sin contraseña por chat; correo con un botón "Activar mi cuenta" (`/activar`, un solo uso, 72 h, se invalida al reenviar o corregir); Reenviar y Corregir correo en el bot.
+- **3. Mi resumen:** abre el mes actual; Cambiar período; $0 confirmado / parcial / sin información; Categoría y límites con período evaluado y consultas históricas; textos concretos.
+- **4. Documentos:** cuatro opciones, pedido en un toque con número, Otro documento con descripción, sin duplicados, reintento del PDF desde la solicitud.
+- **5. Mi estudio:** Nueva consulta y Ver mis solicitudes (por contribuyente).
+- **6. Factura C con WSFEv1:** CAE en homologación, estados nuevos, verificación de respuestas perdidas, bloqueo por emisor y punto de venta, PDF con CAE. Probado contra ARCA: `FEDummy` OK y error 600 con token falso.
+- **Pruebas:** typecheck OK; `npm run verify` 151/151 + `tests/arca.ts` 9/9; `next build` OK. Pruebas de navegador: ver abajo.
+- **Pendiente externo:** certificado WSASS (padrón y `wsfe`), correo real en un celular, WhatsApp real en el VPS. QR de ARCA en el PDF.
+
 ## Feedback de testing, entrega 1: consulta a ARCA al ingresar el CUIT 🟡 (30/11/2026, rama `feat/piloto-vps`)
 
 - **Backend del bot confirmado:** el webhook y el bot están en esta app (`src/modules/bot/`, misma base SQLite/Prisma que el dashboard). El bot de `Mateobonacalza/ContadorSmart` es otro proyecto (Express, datos simulados) y no participa.

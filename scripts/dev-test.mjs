@@ -9,7 +9,9 @@ import path from "node:path";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const env = {
   ...process.env,
-  DATABASE_URL: "file:./e2e.db",
+  // Ruta absoluta: con node_modules enlazado (copia fuera de OneDrive) una ruta relativa se resolvería contra la
+  // carpeta original del cliente de Prisma y usaría otra base.
+  DATABASE_URL: `file:${path.join(root, "prisma", "e2e.db").split(path.sep).join("/")}`,
   STORAGE_DIR: path.join(root, "storage-e2e"),
   NEXT_DIST_DIR: ".next-e2e",
 };
