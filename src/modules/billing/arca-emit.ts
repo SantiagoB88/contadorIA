@@ -28,7 +28,6 @@ const VAT_CONDITION: Record<string, number> = { RESPONSABLE_INSCRIPTO: 1, EXENTO
 
 const cbteTypeOf = (inv: { invoiceType: string | null }) => ARCA_CBTE_TYPE[inv.invoiceType ?? ""] ?? CBTE_FACTURA_C;
 const lockKey = (cuit: string, setup: WsfeSetup, cbteType: number) => `${setup.client.env}|${cuit}|${setup.pointOfSale}|${cbteType}`;
-const envLabel = (env: string | null) => (env === "PRODUCCION" ? "" : " en homologación (prueba de ARCA, sin validez fiscal)");
 const joinMsgs = (m: WsfeMessage[]) => m.map((e) => `${e.code} ${e.msg}`.trim()).join(" · ");
 
 export function arcaAuthorizedMessage(inv: {
@@ -42,7 +41,10 @@ export function arcaAuthorizedMessage(inv: {
   const type = inv.invoiceType ?? "C";
   const nro = `${invoiceTypePrefix(type)} ${String(inv.pointOfSale ?? 0).padStart(5, "0")}-${String(inv.number ?? 0).padStart(8, "0")}`;
   const kind = isCreditNote({ invoiceType: type }) ? "Nota de crédito" : "Factura";
-  return `${kind} ${nro} autorizada por ARCA${envLabel(inv.arcaEnv)}. CAE ${inv.cae}, vence el ${inv.caeDueDate ? formatDateAR(inv.caeDueDate) : "—"}.`;
+  const due = inv.caeDueDate ? formatDateAR(inv.caeDueDate) : "—";
+  // Homologación: el título dice que es una prueba antes que cualquier otra cosa.
+  if (inv.arcaEnv !== "PRODUCCION") return `${kind} de prueba autorizada en homologación: ${nro}. CAE de prueba ${inv.cae}, vence el ${due}. Sin validez fiscal.`;
+  return `${kind} ${nro} autorizada por ARCA. CAE ${inv.cae}, vence el ${due}.`;
 }
 
 /** Factura que anula una nota de crédito (va en CbtesAsoc). */
@@ -80,7 +82,7 @@ export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: 
   const kind = isCreditNote(inv) ? "nota de crédito" : "factura";
   const backToDraft = (message: string) =>
     prisma.invoice
-      .update({ where: { id: inv.id }, data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null } })
+      .update({ where: { id: inv.id }, data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null, serviceFrom: null, serviceTo: null } })
       .then(() => ({ ok: false, message, status: INVOICE_STATUS.BORRADOR }));
   try {
     return await withArcaLock(lockKey(cuit, setup, cbteType), async () => {
@@ -91,13 +93,16 @@ export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: 
         return backToDraft(`No se pudo consultar ARCA (no se pidió el CAE): ${err instanceof Error ? err.message : "error"}. Podés reintentar.`);
       }
       const number = last + 1;
+      const request = caeRequest(inv, setup, number, associated);
+      // El período de servicios queda guardado tal como se informó a ARCA (va impreso en el PDF).
+      const period = request.concept !== 1 ? { serviceFrom: request.serviceFrom ?? null, serviceTo: request.serviceTo ?? null } : { serviceFrom: null, serviceTo: null };
       await prisma.invoice.update({
         where: { id: inv.id },
-        data: { arcaEnv: setup.client.env, pointOfSale: setup.pointOfSale, invoiceType: inv.invoiceType ?? "C", number, arcaRequestedAt: new Date() },
+        data: { arcaEnv: setup.client.env, pointOfSale: setup.pointOfSale, invoiceType: inv.invoiceType ?? "C", number, arcaRequestedAt: new Date(), ...period },
       });
       let resp;
       try {
-        resp = await setup.client.requestCae(cuit, caeRequest(inv, setup, number, associated));
+        resp = await setup.client.requestCae(cuit, request);
       } catch (err) {
         // Se perdió la respuesta: pudo haber quedado autorizada. No se vuelve a borrador.
         await prisma.invoice.update({ where: { id: inv.id }, data: { status: INVOICE_STATUS.PENDIENTE_VERIFICACION } });
@@ -164,7 +169,7 @@ export async function verifyPendingInvoice(inv: FullInvoice, actorId: string): P
         : `ARCA no tiene autorizado el número ${number}.`;
       await prisma.invoice.update({
         where: { id: inv.id },
-        data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null, rejectionReason: null },
+        data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null, serviceFrom: null, serviceTo: null, rejectionReason: null },
       });
       await audit(inv, actorId, "INVOICE_ARCA_VERIFIED", detail);
       return { ok: false, message: `${detail} ${isCreditNote(inv) ? "La nota de crédito" : "La factura"} volvió a borrador: podés emitirla de nuevo.`, status: INVOICE_STATUS.BORRADOR };

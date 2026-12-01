@@ -26,7 +26,12 @@ export type BotMessage =
   | { kind: "buttons"; text: string; buttons: Choice[]; footer?: string }
   | { kind: "list"; text: string; button: string; sections: { title?: string; rows: Choice[] }[]; footer?: string }
   /** Tarjeta de contacto para agendar el número del bot. "text" es lo que se ve si el cliente no la muestra. */
-  | { kind: "contact"; text: string; name: string; phoneDigits: string; url?: string };
+  | { kind: "contact"; text: string; name: string; phoneDigits: string; url?: string }
+  /**
+   * PDF de un comprobante como documento adjunto. Al entregarlo se arma desde lo guardado (nunca pide otro CAE) y se
+   * vuelve a autorizar con el número vinculado. "text" es el epígrafe; "url" el enlace con sesión por si falla.
+   */
+  | { kind: "invoicePdf"; text: string; invoiceId: string; url: string };
 
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -78,6 +83,7 @@ export function choicesOf(message: BotMessage): Choice[] {
  */
 export function fallbackText(message: BotMessage): string {
   if (message.kind === "text" || message.kind === "contact") return message.text;
+  if (message.kind === "invoicePdf") return `${message.text}\n${message.url}`;
   const options = choicesOf(message)
     .map((c, i) => `${i + 1}. ${c.title}${c.description ? ` — ${c.description}` : ""}`)
     .join("\n");

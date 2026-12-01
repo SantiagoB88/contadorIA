@@ -664,10 +664,9 @@ on("f.emitir", async (ctx) => {
     return;
   }
   ctx.resetFlow();
+  if (invoice.status === INVOICE_STATUS.AUTORIZADO) return sendAuthorized(ctx, invoice, result.message);
   ctx.say(
-    invoice.status === INVOICE_STATUS.AUTORIZADO
-      ? `${result.message}\nEl PDF con el CAE se descarga en la web con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`
-      : invoice.status === INVOICE_STATUS.SIMULADO
+    invoice.status === INVOICE_STATUS.SIMULADO
       ? `Factura simulada ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)} emitida a ${invoice.recipientName} por ${formatARS(
           invoice.amountCents,
         )}. Es simulada: sin CAE y sin validez fiscal.\nEl PDF se descarga en la web con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`
@@ -678,6 +677,33 @@ on("f.emitir", async (ctx) => {
     { title: T.menu, a: "menu" },
   ]);
 });
+
+/** Epígrafe del PDF adjunto: en homologación dice que es una prueba antes que nada. */
+function pdfCaption(invoice: { invoiceType: string | null; pointOfSale: number | null; number: number | null; arcaEnv: string | null; cae: string | null }) {
+  const nro = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
+  const kind = isCreditNote(invoice) ? "Nota de crédito" : "Factura";
+  return invoice.arcaEnv === "PRODUCCION"
+    ? `${kind} ${nro} · CAE ${invoice.cae}`
+    : `${kind} de prueba autorizada en homologación · ${nro} · sin validez fiscal`;
+}
+
+/**
+ * Comprobante autorizado: el resultado, el PDF adjunto en el mismo chat y el enlace con sesión como alternativa.
+ * "Reenviar PDF" vuelve a mandar el mismo archivo desde lo guardado: nunca pide otro CAE.
+ */
+function sendAuthorized(
+  ctx: Ctx,
+  invoice: { id: string; invoiceType: string | null; pointOfSale: number | null; number: number | null; arcaEnv: string | null; cae: string | null },
+  message: string,
+) {
+  ctx.say(`${message}\nTe mando el PDF acá abajo. Si no te llega, también lo descargás con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`);
+  ctx.invoicePdf(invoice.id, pdfCaption(invoice));
+  ctx.buttons("¿Algo más?", [
+    { title: "Reenviar PDF", a: "f.pdf", v: invoice.id },
+    { title: "Ver comprobantes", a: "f.ver" },
+    { title: T.menu, a: "menu" },
+  ]);
+}
 
 textSteps["f.inicio"] = async (ctx, text) => {
   const d = inv(ctx);
@@ -859,7 +885,7 @@ on(
     );
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
       ...(invoice.status === INVOICE_STATUS.SIMULADO || invoice.status === INVOICE_STATUS.AUTORIZADO
-        ? [{ title: "Obtener comprobante", desc: "PDF en la web, con tu sesión", a: "f.pdf", v: invoice.id }]
+        ? [{ title: "Obtener comprobante", desc: invoice.status === INVOICE_STATUS.AUTORIZADO ? "PDF adjunto en este chat" : "PDF en la web, con tu sesión", a: "f.pdf", v: invoice.id }]
         : []),
       ...(invoice.status === INVOICE_STATUS.PENDIENTE_VERIFICACION ? [{ title: "Verificar con ARCA", a: "f.verificar", v: invoice.id }] : []),
       ...(invoice.status === INVOICE_STATUS.BORRADOR ? [{ title: "Retomar borrador", a: "f.retomar", v: invoice.id }] : []),
@@ -874,7 +900,16 @@ on(
   async (ctx, id) => {
     const invoice = id ? await getAuthorizedInvoice(ctx.user, id) : null;
     if (!invoice || (invoice.status !== INVOICE_STATUS.SIMULADO && invoice.status !== INVOICE_STATUS.AUTORIZADO)) return showMenu(ctx);
-    ctx.say(`El PDF (${invoice.status === INVOICE_STATUS.AUTORIZADO ? `CAE ${invoice.cae}${invoice.arcaEnv === "PRODUCCION" ? "" : ", homologación sin validez fiscal"}` : "simulación, sin validez fiscal"}) se descarga en la web con tu sesión iniciada: ${ctx.origin}/facturas/${invoice.id}/pdf\nEl enlace no sirve para otra persona.`);
+    if (invoice.status === INVOICE_STATUS.AUTORIZADO) {
+      // Mismo PDF, armado desde lo guardado: reenviarlo no pide otro CAE.
+      ctx.invoicePdf(invoice.id, pdfCaption(invoice));
+      ctx.buttons(`Si no te llega, descargalo con tu sesión: ${ctx.origin}/facturas/${invoice.id}/pdf`, [
+        { title: "Reenviar PDF", a: "f.pdf", v: invoice.id },
+        { title: T.menu, a: "menu" },
+      ]);
+      return;
+    }
+    ctx.say(`El PDF (simulación, sin validez fiscal) se descarga en la web con tu sesión iniciada: ${ctx.origin}/facturas/${invoice.id}/pdf\nEl enlace no sirve para otra persona.`);
     ctx.buttons("¿Algo más?", [{ title: T.menu, a: "menu" }]);
   },
   { readOnly: true },
@@ -1000,6 +1035,8 @@ on("f.op.sel", async (ctx, id) => {
 /** Factura pedida a ARCA sin respuesta: se consulta ese número antes de cualquier reintento. */
 on("f.verificar", async (ctx, id) => {
   const r = id ? await verifyInvoice(ctx.user, id) : { ok: false, message: "No encontramos la factura." };
+  const invoice = r.ok && id ? await getAuthorizedInvoice(ctx.user, id) : null;
+  if (invoice?.status === INVOICE_STATUS.AUTORIZADO) return sendAuthorized(ctx, invoice, r.message);
   ctx.say(r.message);
   ctx.buttons("¿Algo más?", [
     { title: "Ver comprobantes", a: "f.ver" },

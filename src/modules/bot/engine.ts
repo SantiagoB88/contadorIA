@@ -41,7 +41,7 @@ const CANCEL_WORDS = ["cancelar", "salir", "basta"];
 const HELP_WORDS = ["ayuda", "help"];
 const YES_WORDS = ["si", "sí", "dale", "ok", "confirmo", "confirmar", "listo", "de acuerdo"];
 
-async function identify(address: string): Promise<Identity> {
+export async function identify(address: string): Promise<Identity> {
   const link = await getActiveLink(address);
   if (!link) return { kind: "guest" };
   if (!link.user.active) return { kind: "suspended", name: link.user.name };

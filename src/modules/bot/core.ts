@@ -86,6 +86,11 @@ export class Ctx {
     });
   }
 
+  /** Manda el PDF del comprobante como documento adjunto (con el enlace web como alternativa si falla). */
+  invoicePdf(invoiceId: string, caption: string) {
+    this.out.push({ kind: "invoicePdf", text: caption, invoiceId, url: `${this.origin}/facturas/${invoiceId}/pdf` });
+  }
+
   private register(opts: Opt[]): Choice[] {
     // Un turno tiene un solo grupo de opciones vigentes: el último mensaje interactivo.
     const token = randomBytes(4).toString("hex");

@@ -40,7 +40,8 @@ import {
   START_DATE_MISSING_TO_EMIT,
   type DraftInput,
 } from "@/modules/billing/service";
-import { buildInvoicePdf } from "@/modules/billing/pdf";
+import { buildInvoicePdf, invoicePdfFileName, pdfMode, PDF_BANNER, recipientLines } from "@/modules/billing/pdf";
+import { PDFDocument } from "pdf-lib";
 import { signedInvoiceCents } from "@/modules/billing/kinds";
 import { createCreditNote, verifyInvoice } from "@/modules/billing/service";
 import { caeRequestXml, type CaeRequest, type WsfeClient } from "@/providers/arca/wsfe";
@@ -52,7 +53,7 @@ import { getCategoryAt, setCategory } from "@/modules/fiscal/category";
 import { createObligation, getDebtSummary, updateObligationStatus } from "@/modules/fiscal/obligations";
 import { createHash } from "node:crypto";
 import { passwordVersion, readSession, signSession } from "@/lib/signed-session";
-import { receiveInbound, retryPendingInbound } from "@/modules/bot/inbound";
+import { receiveInbound, retryPendingInbound, sendInvoicePdf } from "@/modules/bot/inbound";
 import { retryTick } from "@/modules/bot/retry-loop";
 import { consumeBotInvite, createWebLinkCode, getActiveLink, listStudyLinks, unlinkChannel } from "@/modules/bot/links";
 import { metaPayload, simulatorTransport, type MessagingTransport } from "@/providers/messaging";
@@ -595,10 +596,32 @@ async function main() {
     const bytes = await buildInvoicePdf(inv!);
     assert.equal(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-");
     assert.ok(bytes.length > 1500);
-    // Con CAE (homologación) el PDF lleva el QR de ARCA: muchos más trazos que el de simulación.
-    const withCae = await buildInvoicePdf({ ...inv!, status: "AUTORIZADO", pointOfSale: 3, number: 7, cae: "75123456789012", caeDueDate: "2026-12-10", arcaEnv: "HOMOLOGACION" });
-    assert.equal(Buffer.from(withCae.slice(0, 5)).toString(), "%PDF-");
-    assert.ok(withCae.length > bytes.length + 2000, "el PDF autorizado incluye el QR");
+    // Solo producción lleva el QR de ARCA; homologación no (el QR llevaría al portal de producción).
+    const auth = { ...inv!, status: "AUTORIZADO", pointOfSale: 3, number: 7, cae: "75123456789012", caeDueDate: "2026-12-10" };
+    const homo = await buildInvoicePdf({ ...auth, arcaEnv: "HOMOLOGACION" });
+    const prod = await buildInvoicePdf({ ...auth, arcaEnv: "PRODUCCION" });
+    assert.equal(Buffer.from(homo.slice(0, 5)).toString(), "%PDF-");
+    assert.ok(prod.length > homo.length + 2000, "el PDF de producción incluye el QR");
+    assert.ok(homo.length < bytes.length + 2000, "el PDF de homologación no lleva QR");
+    assert.equal(invoicePdfFileName({ ...auth, arcaEnv: "HOMOLOGACION" }), "factura-homologacion-C-00003-00000007.pdf");
+    assert.equal(invoicePdfFileName({ ...auth, arcaEnv: "PRODUCCION" }), "factura-C-00003-00000007.pdf");
+  });
+  await check("PDF: el ambiente sale del registro, 'Consumidor final' una sola vez y varias páginas con conceptos largos", async () => {
+    assert.equal(pdfMode({ status: "AUTORIZADO", cae: "1", arcaEnv: "HOMOLOGACION" }), "HOMOLOGACION");
+    assert.equal(pdfMode({ status: "AUTORIZADO", cae: "1", arcaEnv: null }), "HOMOLOGACION"); // sin dato: nunca "válida"
+    assert.equal(pdfMode({ status: "AUTORIZADO", cae: "1", arcaEnv: "PRODUCCION" }), "PRODUCCION");
+    assert.equal(pdfMode({ status: "SIMULADO", cae: null, arcaEnv: null }), "SIMULACION");
+    assert.equal(PDF_BANNER.HOMOLOGACION, "HOMOLOGACIÓN · SIN VALIDEZ FISCAL");
+    const cf = recipientLines({ recipientName: "Consumidor final", recipientDocType: "SIN_IDENTIFICAR", recipientDocNumber: null, recipientTaxCondition: "CONSUMIDOR_FINAL" });
+    assert.deepEqual(cf, ["Consumidor final", "Documento: sin identificar"]);
+    const ri = recipientLines({ recipientName: "Cliente SRL", recipientDocType: "CUIT", recipientDocNumber: "30707070706", recipientTaxCondition: "RESPONSABLE_INSCRIPTO" });
+    assert.deepEqual(ri, ["Cliente SRL", "CUIT 30-70707070-6", "Condición frente al IVA: Responsable inscripto"]);
+    const inv = (await getAuthorizedInvoice(clienteA, draftId))!;
+    const long = "Servicio de consultoría contable mensual con revisión de comprobantes, conciliaciones y reuniones de seguimiento ".repeat(6);
+    const items = Array.from({ length: 30 }, (_, i) => ({ description: `${i + 1}. ${long}`, quantityMilli: 1000, unitPriceCents: 100000n, subtotalCents: 100000n }));
+    const many = await buildInvoicePdf({ ...inv, items, serviceFrom: "2026-12-01", serviceTo: "2026-12-31" });
+    const pages = (await PDFDocument.load(many)).getPageCount();
+    assert.ok(pages >= 3, `páginas: ${pages}`);
   });
   await check("al revocar el acceso, la factura deja de estar disponible", async () => {
     const access = await prisma.taxpayerAccess.findFirstOrThrow({ where: { userId: clienteA.id, taxpayerId: ana.id } });
@@ -2326,7 +2349,7 @@ async function main() {
         const id = await draftFor("12500,50");
         const r = await emit(id);
         assert.ok(r.ok, r.message);
-        assert.match(r.message, /Factura C 00003-00000001 autorizada por ARCA en homologación \(prueba de ARCA, sin validez fiscal\)\. CAE 70000000000001/);
+        assert.match(r.message, /^Factura de prueba autorizada en homologación: C 00003-00000001\. CAE de prueba 70000000000001, vence el \d{2}\/\d{2}\/\d{4}\. Sin validez fiscal\.$/);
         const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
         assert.equal(inv.status, "AUTORIZADO");
         assert.equal(inv.pointOfSale, 3);
@@ -2358,7 +2381,7 @@ async function main() {
         assert.equal(inv.status, "RECHAZADO");
         assert.equal(inv.number, null);
         const next = await emit(await draftFor("1000"));
-        assert.match(next.message, /00003-00000002 autorizada/);
+        assert.match(next.message, /autorizada en homologación: C 00003-00000002./);
       });
       await check("W3. se perdió la respuesta pero ARCA la autorizó: queda pendiente y al reintentar se consulta (no se emite dos veces)", async () => {
         fake.lose = "despues";
@@ -2389,7 +2412,7 @@ async function main() {
         assert.match(v.message, /ARCA no tiene autorizado el número 4\. La factura volvió a borrador/);
         assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id } })).status, "BORRADOR");
         const r = await emit(id);
-        assert.match(r.message, /00003-00000004 autorizada/);
+        assert.match(r.message, /autorizada en homologación: C 00003-00000004./);
         // Otro usuario sin acceso no puede verificar.
         assert.equal((await verifyInvoice(clienteB, id)).ok, false);
       });
@@ -2422,9 +2445,41 @@ async function main() {
         const summary = await tap(ANA_WA, /^Hoy/);
         assert.match(summary.text, /Confirmar pide un CAE de prueba a ARCA en homologación[\s\S]*\[Confirmar y pedir CAE\]/);
         const done = await tap(ANA_WA, "Confirmar y pedir CAE");
-        assert.match(done.text, /autorizada por ARCA en homologación[\s\S]*CAE 7\d{13}[\s\S]*\/pdf/);
+        assert.match(done.text, /Factura de prueba autorizada en homologación[\s\S]*CAE de prueba 7\d{13}[\s\S]*\/pdf/);
+        // El PDF va adjunto en el mismo chat, con epígrafe de prueba, y se ofrece reenviarlo.
+        const pdfMsg = done.replies.find((m) => m.kind === "invoicePdf");
+        assert.ok(pdfMsg && pdfMsg.kind === "invoicePdf", done.text);
+        assert.match(pdfMsg.text, /^Factura de prueba autorizada en homologación · C 00003-\d{8} · sin validez fiscal$/);
+        assert.ok(hasChoice(ANA_WA, "Reenviar PDF"));
         assert.equal(fake.requests.at(-1)!.docType, 99);
         assert.equal(fake.requests.at(-1)!.receiverVatCondition, 5);
+      });
+      await check("W9. PDF adjunto por WhatsApp: se arma desde lo guardado, reenviarlo no pide otro CAE y si falla se avisa con el enlace", async () => {
+        const docs: { fileName: string; mimeType: string; bytes: Uint8Array; caption?: string }[] = [];
+        const ok: MessagingTransport = { name: "PRUEBA", send: async () => ({ status: "ENVIADO" }), sendDocument: async (_to, d) => (docs.push(d), { status: "ENVIADO" }) };
+        const callsBefore = fake.calls;
+        const again = await tap(ANA_WA, "Reenviar PDF", { transport: ok });
+        assert.equal(fake.calls, callsBefore, "reenviar no pide otro CAE");
+        assert.equal(docs.length, 1, again.text);
+        assert.match(docs[0].fileName, /^factura-homologacion-C-00003-\d{8}\.pdf$/);
+        assert.equal(docs[0].mimeType, "application/pdf");
+        assert.equal(Buffer.from(docs[0].bytes.slice(0, 5)).toString(), "%PDF-");
+        assert.match(docs[0].caption ?? "", /de prueba autorizada en homologación/);
+        // El período de servicios informado a ARCA quedó guardado para imprimirlo.
+        const inv = await prisma.invoice.findFirstOrThrow({ where: { taxpayerId: anaTp.id, status: "AUTORIZADO" }, orderBy: { issuedAt: "desc" } });
+        assert.equal(inv.serviceFrom, `${todayAR().slice(0, 7)}-01`);
+        assert.equal(inv.serviceTo, todayAR());
+        // Falla el adjunto: queda registrado y se avisa en el chat con el enlace y cómo reintentar.
+        const broken: MessagingTransport = { name: "PRUEBA", send: async () => ({ status: "ENVIADO" }), sendDocument: async () => ({ status: "FALLIDO", error: "HTTP 400 (simulado)" }) };
+        await tap(ANA_WA, "Reenviar PDF", { transport: broken });
+        const rows = await prisma.outboundMessage.findMany({ where: { address: ANA_WA }, orderBy: { createdAt: "desc" }, take: 4 });
+        assert.ok(rows.some((r) => r.status === "FALLIDO" && r.body.startsWith("📎")), JSON.stringify(rows.map((r) => [r.status, r.body])));
+        assert.ok(rows.some((r) => /No pude adjuntar el PDF[\s\S]*Reenviar PDF[\s\S]*\/facturas\/.+\/pdf/.test(r.body)));
+        assert.equal(fake.calls, callsBefore);
+        // Un número que no está vinculado a quien tiene acceso no recibe el archivo.
+        const msg = { kind: "invoicePdf" as const, text: "x", invoiceId: inv.id, url: "u" };
+        assert.equal((await sendInvoicePdf(BRUNO_WA, msg, ok)).status, "FALLIDO");
+        assert.equal(docs.length, 1);
       });
       await check("W7. nota de crédito de una factura con CAE: se pide a ARCA (tipo 13) con la factura asociada y numeración propia", async () => {
         const id = await draftFor("8000");
@@ -2432,7 +2487,7 @@ async function main() {
         const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
         const r = await createCreditNote(anaUser, id, "Se facturó dos veces", `wsfe-nc-${Date.now()}`);
         assert.ok(r.ok, r.message);
-        assert.match(r.message, /Nota de crédito NC C 00003-00000001 autorizada por ARCA en homologación/);
+        assert.match(r.message, /Nota de crédito de prueba autorizada en homologación: NC C 00003-00000001/);
         const req = fake.requests.at(-1)!;
         assert.equal(req.cbteType, 13);
         assert.equal(req.totalCents, inv.amountCents);
@@ -2445,7 +2500,7 @@ async function main() {
         assert.equal(nc.invoiceType, "NC");
         // La factura sigue con su número; la próxima factura sigue su propia secuencia.
         const nextNumber = String(inv.number! + 1).padStart(8, "0");
-        assert.match((await emit(await draftFor("100"))).message, new RegExp(`Factura C 00003-${nextNumber} autorizada`));
+        assert.match((await emit(await draftFor("100"))).message, new RegExp(`autorizada en homologación: C 00003-${nextNumber}\.`));
         // Una factura de ARCA guardada para probar la nota de crédito sin conexión.
         keptAuthorized = await draftFor("900");
         assert.ok((await emit(keptAuthorized)).ok);

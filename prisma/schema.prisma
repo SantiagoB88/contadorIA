@@ -296,6 +296,8 @@ model Invoice {
   arcaResult            String? // A (aprobado) | R (rechazado) | P (parcial)
   arcaObservations      String?
   arcaRequestedAt       DateTime? // cuándo se pidió el CAE (si se perdió la respuesta, se consulta antes de reintentar)
+  serviceFrom           String? // período de servicios informado a ARCA (YYYY-MM-DD); se imprime en el PDF
+  serviceTo             String?
   // Nota de crédito C (invoiceType "NC"): anula por completo la factura creditForId. Sin relación declarada (columna
   // simple) para no depender del orden al restaurar. Una sola por factura: lo controla el código con un bloqueo
   // (agregar una restricción única a una base existente lo frena `prisma db push`).

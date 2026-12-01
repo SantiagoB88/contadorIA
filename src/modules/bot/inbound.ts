@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/db";
 import { CHANNEL } from "@/lib/constants";
 import { normalizePhone } from "@/lib/phone";
-import type { MessagingTransport } from "@/providers/messaging";
-import { handleMessage } from "./engine";
+import type { MessagingTransport, SendResult } from "@/providers/messaging";
+import { authorizedInvoicePdf } from "@/modules/billing/pdf-file";
+import { handleMessage, identify } from "./engine";
 import { T } from "./copy";
 import { textMessage, type BotMessage } from "./ui";
 import { maybeCleanupUploads } from "./uploads";
@@ -55,20 +56,44 @@ function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * PDF de un comprobante como adjunto. Se arma desde lo guardado (no se pide otro CAE) y se vuelve a autorizar con el
+ * usuario vinculado HOY a ese número. Si no se puede adjuntar, se avisa con el enlace con sesión.
+ */
+export async function sendInvoicePdf(address: string, message: Extract<BotMessage, { kind: "invoicePdf" }>, transport: MessagingTransport): Promise<SendResult> {
+  const identity = await identify(address);
+  const file = identity.kind === "user" ? await authorizedInvoicePdf(identity.user, message.invoiceId) : null;
+  if (!file) return { status: "FALLIDO", error: "Comprobante no disponible para este número." };
+  if (!transport.sendDocument) return { status: "PENDIENTE", error: "Este canal no puede mandar archivos." };
+  return transport.sendDocument(address, { bytes: file.bytes, fileName: file.fileName, mimeType: "application/pdf", caption: message.text });
+}
+
 async function deliver(address: string, replies: BotMessage[], inboundId: string, transport: MessagingTransport) {
   for (const message of replies) {
     const row = await prisma.outboundMessage.create({
       data: {
         channel: CHANNEL.WHATSAPP,
         address,
-        body: message.text,
+        body: message.kind === "invoicePdf" ? `📎 ${message.text}` : message.text,
         payload: message.kind === "text" ? null : JSON.stringify(message),
         kind: "RESPUESTA",
         inboundId,
         status: "PENDIENTE",
       },
     });
-    const result = await transport.send(address, message);
+    const result = message.kind === "invoicePdf" ? await sendInvoicePdf(address, message, transport) : await transport.send(address, message);
+    if (message.kind === "invoicePdf" && result.status !== "ENVIADO" && result.status !== "SIMULADO") {
+      // No llegó el adjunto: se avisa en el mismo chat, con el enlace y cómo pedirlo de nuevo (sin otro CAE).
+      const notice = textMessage(`No pude adjuntar el PDF. Tocá *Reenviar PDF* para intentarlo de nuevo (no se vuelve a pedir el CAE) o descargalo con tu sesión: ${message.url}`);
+      const extra = await prisma.outboundMessage.create({
+        data: { channel: CHANNEL.WHATSAPP, address, body: notice.text, kind: "RESPUESTA", inboundId, status: "PENDIENTE" },
+      });
+      const sent = await transport.send(address, notice);
+      await prisma.outboundMessage.update({
+        where: { id: extra.id },
+        data: { status: sent.status, providerId: sent.providerId ?? null, error: sent.error ?? null, attempts: { increment: 1 }, sentAt: sent.status === "ENVIADO" || sent.status === "SIMULADO" ? new Date() : null },
+      });
+    }
     await prisma.outboundMessage.update({
       where: { id: row.id },
       data: {
