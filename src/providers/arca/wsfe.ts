@@ -195,6 +195,24 @@ export function arcaWsfeClient(cred: ArcaCredentials): WsfeClient {
   };
 }
 
+export type PointOfSale = { number: number; emissionType: string | null; blocked: string | null; droppedOn: string | null };
+
+/**
+ * Puntos de venta habilitados para web services (FEParamGetPtosVenta). Solo lectura. Devuelve también los errores
+ * tal como los informa ARCA (602 = no hay puntos de venta para web services).
+ */
+export async function pointsOfSale(cred: ArcaCredentials, emitterCuit: string): Promise<{ points: PointOfSale[]; errors: WsfeMessage[] }> {
+  const doc = await call(cred, emitterCuit, "FEParamGetPtosVenta", "");
+  const res = find(doc, "FEParamGetPtosVentaResult");
+  const points = childrenOf(find(res, "ResultGet"), "PtoVenta").map((p) => ({
+    number: Number(childText(p, "Nro")),
+    emissionType: childText(p, "EmisionTipo"),
+    blocked: childText(p, "Bloqueado"),
+    droppedOn: childText(p, "FchBaja"),
+  }));
+  return { points, errors: messages(find(res, "Errors"), "Err") };
+}
+
 /** Verificación del servicio (sin credenciales): AppServer, DbServer y AuthServer en OK. */
 export async function wsfeDummy(url: string) {
   const xml = await postSoap(url, envelope("FEDummy", null, ""), `${NS}FEDummy`);
