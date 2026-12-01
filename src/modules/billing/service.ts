@@ -16,8 +16,10 @@ import type { CurrentUser } from "@/lib/auth";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
 import { getInvoiceProvider, type IssueResult } from "@/providers/invoice";
 import { wsfeFor } from "@/providers/arca/wsfe-setup";
-import { arcaAuthorizedMessage, emitWithArca, PENDING_MESSAGE, verifyPendingInvoice } from "./arca-emit";
+import { arcaAuthorizedMessage, emitWithArca, PENDING_MESSAGE, verifyPendingInvoice, type AssociatedInvoice } from "./arca-emit";
+import { withArcaLock } from "./arca-lock";
 import { consumerIdProblem } from "./consumer-threshold";
+import { CREDIT_NOTE_TYPE, invoiceTypePrefix, isCreditNote } from "./kinds";
 
 // Facturador propio. Todo el cálculo y las reglas viven acá; las pantallas solo muestran.
 // Sin dependencias de Next, para poder probarlo con `npm run verify`.
@@ -45,11 +47,11 @@ export type DraftInput = {
 
 export type BillingResult =
   | { ok: true; message: string; invoiceId?: string }
-  | { ok: false; message: string; fieldErrors?: Record<string, string> };
+  | { ok: false; message: string; fieldErrors?: Record<string, string>; invoiceId?: string };
 
 export function formatInvoiceNumber(type: string | null, pointOfSale: number | null, number: number | null): string {
   if (!type || pointOfSale === null || number === null) return "Sin número";
-  return `${type} ${String(pointOfSale).padStart(5, "0")}-${String(number).padStart(8, "0")}`;
+  return `${invoiceTypePrefix(type)} ${String(pointOfSale).padStart(5, "0")}-${String(number).padStart(8, "0")}`;
 }
 
 /** Factura del estudio del usuario y de un contribuyente al que tiene acceso hoy. Si no, null. */
@@ -190,6 +192,7 @@ export async function saveDraft(
       return { ok: false, message: "No encontramos el borrador." };
     }
     if (existing.status !== INVOICE_STATUS.BORRADOR) return { ok: false, message: "Solo se pueden editar borradores." };
+    if (isCreditNote(existing)) return { ok: false, message: "La nota de crédito copia la factura que anula: no se edita." };
   }
 
   const v = await validateDraft(taxpayer, input);
@@ -291,6 +294,7 @@ export async function deleteDraft(user: CurrentUser, invoiceId: string): Promise
 export async function duplicateAsDraft(user: CurrentUser, invoiceId: string): Promise<BillingResult> {
   const source = await getAuthorizedInvoice(user, invoiceId);
   if (!source || source.source !== INVOICE_SOURCE.FACTURADOR) return { ok: false, message: "No encontramos la factura." };
+  if (isCreditNote(source)) return { ok: false, message: "Una nota de crédito no se copia. Para facturar de nuevo, creá una factura nueva." };
   const today = todayAR();
   const created = await prisma.invoice.create({
     data: {
@@ -385,11 +389,11 @@ function resultMessage(
   invoice: { invoiceType: string | null; pointOfSale: number | null; number: number | null; rejectionReason?: string | null; cae?: string | null; caeDueDate?: string | null; arcaEnv?: string | null },
 ) {
   if (status === INVOICE_STATUS.AUTORIZADO) {
-    return arcaAuthorizedMessage({ pointOfSale: invoice.pointOfSale, number: invoice.number, cae: invoice.cae ?? null, caeDueDate: invoice.caeDueDate ?? null, arcaEnv: invoice.arcaEnv ?? null });
+    return arcaAuthorizedMessage({ pointOfSale: invoice.pointOfSale, number: invoice.number, cae: invoice.cae ?? null, caeDueDate: invoice.caeDueDate ?? null, arcaEnv: invoice.arcaEnv ?? null, invoiceType: invoice.invoiceType });
   }
   if (status === INVOICE_STATUS.PENDIENTE_VERIFICACION) return PENDING_MESSAGE;
   if (status === INVOICE_STATUS.SIMULADO) {
-    return `Factura emitida en simulación: ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)}.`;
+    return `${isCreditNote(invoice) ? "Nota de crédito" : "Factura"} emitida en simulación: ${formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number)}.`;
   }
   if (status === INVOICE_STATUS.RECHAZADO) return `La emisión fue rechazada: ${invoice.rejectionReason ?? "sin detalle"}`;
   return `Estado: ${STATUS_LABEL[status ?? ""] ?? status}.`;
@@ -409,7 +413,10 @@ export async function emitInvoice(
   let invoice = await getAuthorizedInvoice(user, invoiceId);
   if (!invoice || invoice.source !== INVOICE_SOURCE.FACTURADOR) return { ok: false, message: "No encontramos la factura." };
   if (simulateRejection && APP_MODE !== "DEMO") return { ok: false, message: "El rechazo simulado solo existe en modo DEMO." };
-  const arca = wsfeFor(invoice.taxpayer.cuit);
+  // Nota de crédito: va por el mismo camino que la factura que anula (ARCA si tiene CAE; si no, simulación).
+  const credit = isCreditNote(invoice) ? await creditNoteRoute(invoice) : null;
+  if (credit && !credit.ok) return { ok: false, message: credit.message, invoiceId: invoice.id };
+  const arca = credit ? credit.arca : wsfeFor(invoice.taxpayer.cuit);
   if (simulateRejection && arca) return { ok: false, message: "El rechazo simulado no existe cuando el emisor factura con ARCA." };
 
   await reconcileStale(invoice.id);
@@ -450,7 +457,7 @@ export async function emitInvoice(
   }
 
   if (invoice.status !== INVOICE_STATUS.BORRADOR) {
-    return { ok: false, message: `La factura no está en borrador. ${resultMessage(invoice.status, invoice)}` };
+    return { ok: false, message: `${isCreditNote(invoice) ? "La nota de crédito" : "La factura"} no está en borrador. ${resultMessage(invoice.status, invoice)}` };
   }
   // La fecha de inicio de actividad va impresa en la factura: es la etapa en la que hace falta (no se pide en el alta).
   if (!invoice.taxpayer.startDate) {
@@ -500,7 +507,7 @@ export async function emitInvoice(
 
   // 2a. Emisor habilitado para ARCA (WSFEv1): CAE real (en homologación, de prueba).
   if (arca) {
-    const r = await emitWithArca(invoice, arca, user.id);
+    const r = await emitWithArca(invoice, arca, user.id, credit?.associated);
     await prisma.invoiceAttempt.update({
       where: { id: attemptId },
       data: r.status === INVOICE_STATUS.BORRADOR ? { status: "FALLIDO", error: r.message.slice(0, 300) } : { status: "COMPLETADO", resultStatus: r.status },
@@ -608,4 +615,131 @@ export async function verifyInvoice(user: CurrentUser, invoiceId: string): Promi
   if (!invoice) return { ok: false, message: "No encontramos la factura." };
   const r = await verifyPendingInvoice(invoice, user.id);
   return { ok: r.ok, message: r.message, invoiceId: invoice.id };
+}
+
+// ───────────── Nota de crédito C ─────────────
+// Anula por completo una factura C emitida (simulada o autorizada por ARCA). Copia receptor y conceptos, lleva la fecha
+// de hoy y un motivo, y se emite por el mismo camino que la factura: si la factura tiene CAE, la nota de crédito se pide
+// a ARCA en el mismo ambiente (con la factura asociada); si fue simulada, se simula. Una sola por factura.
+
+export const CREDIT_REASON_MIN = 5;
+export const CREDIT_REASON_MAX = 300;
+const CREDITABLE: string[] = [INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO];
+const CREDIT_DONE: string[] = [INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO];
+
+type CreditRoute =
+  | { ok: true; arca: ReturnType<typeof wsfeFor>; associated?: AssociatedInvoice }
+  | { ok: false; message: string };
+
+/** Cómo se emite una nota de crédito: depende de cómo se emitió la factura que anula. */
+async function creditNoteRoute(note: { creditForId: string | null; studyId: string }): Promise<CreditRoute> {
+  const original = note.creditForId
+    ? await prisma.invoice.findFirst({ where: { id: note.creditForId, studyId: note.studyId }, include: { taxpayer: true } })
+    : null;
+  if (!original || !CREDITABLE.includes(original.status)) return { ok: false, message: "No encontramos la factura que anula esta nota de crédito." };
+  if (original.status === INVOICE_STATUS.SIMULADO) return { ok: true, arca: null };
+  const setup = wsfeFor(original.taxpayer.cuit);
+  if (!setup || setup.client.env !== original.arcaEnv || original.pointOfSale === null || original.number === null) {
+    return {
+      ok: false,
+      message: "La factura se autorizó en ARCA y hoy la conexión con ARCA no está activa para este emisor (o es de otro ambiente): no se puede emitir la nota de crédito.",
+    };
+  }
+  return { ok: true, arca: setup, associated: { pointOfSale: original.pointOfSale, number: original.number, date: original.issueDate } };
+}
+
+/** Nota de crédito de una factura (la que esté en curso o emitida), o null. */
+export async function getCreditNoteFor(invoiceId: string) {
+  return prisma.invoice.findFirst({ where: { creditForId: invoiceId, invoiceType: CREDIT_NOTE_TYPE }, orderBy: { createdAt: "desc" } });
+}
+
+/** Por qué una factura no se puede anular con nota de crédito (null = se puede). */
+export function creditNoteProblem(invoice: { source: string; invoiceType: string | null; status: string }): string | null {
+  if (invoice.source !== INVOICE_SOURCE.FACTURADOR) return "Solo se anulan facturas hechas con el facturador.";
+  if (isCreditNote(invoice)) return "Una nota de crédito no se anula con otra.";
+  if (!CREDITABLE.includes(invoice.status)) return "Solo se puede anular una factura emitida.";
+  return null;
+}
+
+/**
+ * Anula una factura con una nota de crédito C por el total. Idempotente con la misma clave (doble clic).
+ * Si ya hay una nota de crédito rechazada o sin emitir, se reutiliza; si ya hay una emitida, no se hace otra.
+ */
+export async function createCreditNote(user: CurrentUser, invoiceId: string, reasonRaw: string, idempotencyKey: string): Promise<BillingResult> {
+  if (!/^[\w-]{8,100}$/.test(idempotencyKey)) return { ok: false, message: "Pedido inválido. Recargá la página." };
+  const original = await getAuthorizedInvoice(user, invoiceId);
+  if (!original) return { ok: false, message: "No encontramos la factura." };
+  const problem = creditNoteProblem(original);
+  if (problem) return { ok: false, message: problem };
+  const reason = reasonRaw.trim().replace(/\s+/g, " ");
+  if (reason.length < CREDIT_REASON_MIN || reason.length > CREDIT_REASON_MAX) {
+    return { ok: false, message: `Escribí el motivo de la anulación (${CREDIT_REASON_MIN} a ${CREDIT_REASON_MAX} caracteres).`, fieldErrors: { reason: "Escribí el motivo." } };
+  }
+  const route = await creditNoteRoute({ creditForId: original.id, studyId: original.studyId });
+  if (!route.ok) return { ok: false, message: route.message };
+
+  // Bloqueo por factura: dos pedidos a la vez no crean dos notas de crédito.
+  const prepared = await withArcaLock(`nc|${original.id}`, async (): Promise<BillingResult> => {
+    const existing = await getCreditNoteFor(original.id);
+    if (existing && CREDIT_DONE.includes(existing.status)) {
+      const nro = formatInvoiceNumber(existing.invoiceType, existing.pointOfSale, existing.number);
+      return { ok: false, message: `Esta factura ya está anulada con la nota de crédito ${nro}.`, invoiceId: existing.id };
+    }
+    if (existing && (existing.status === INVOICE_STATUS.EN_PROCESO || existing.status === INVOICE_STATUS.PENDIENTE_VERIFICACION)) {
+      return { ok: true, message: "La nota de crédito ya se está emitiendo.", invoiceId: existing.id };
+    }
+    if (existing) {
+      // Rechazada o en borrador: se reutiliza con el motivo nuevo y la fecha de hoy.
+      await prisma.invoice.update({
+        where: { id: existing.id },
+        data: { status: INVOICE_STATUS.BORRADOR, creditReason: reason, issueDate: todayAR(), rejectionReason: null, arcaResult: null, arcaObservations: null },
+      });
+      return { ok: true, message: "", invoiceId: existing.id };
+    }
+    const created = await prisma.invoice.create({
+      data: {
+        studyId: original.studyId,
+        taxpayerId: original.taxpayerId,
+        issueDate: todayAR(),
+        recipientId: original.recipientId,
+        recipientName: original.recipientName,
+        recipientDocType: original.recipientDocType,
+        recipientDocNumber: original.recipientDocNumber,
+        recipientTaxCondition: original.recipientTaxCondition,
+        description: `Anula ${formatInvoiceNumber(original.invoiceType, original.pointOfSale, original.number)}`.slice(0, 200),
+        amountCents: original.amountCents,
+        status: INVOICE_STATUS.BORRADOR,
+        source: INVOICE_SOURCE.FACTURADOR,
+        environment: original.environment,
+        invoiceType: CREDIT_NOTE_TYPE,
+        pointOfSale: original.pointOfSale,
+        createdById: user.id,
+        creditForId: original.id,
+        creditReason: reason,
+        items: {
+          create: original.items.map((it) => ({
+            position: it.position,
+            description: it.description,
+            quantityMilli: it.quantityMilli,
+            unitPriceCents: it.unitPriceCents,
+            subtotalCents: it.subtotalCents,
+          })),
+        },
+      },
+    });
+    await prisma.auditEvent.create({
+      data: {
+        studyId: user.studyId,
+        actorId: user.id,
+        action: "CREDIT_NOTE_CREATE",
+        entity: "Invoice",
+        entityId: created.id,
+        detail: `Anula ${formatInvoiceNumber(original.invoiceType, original.pointOfSale, original.number)} (${formatARS(original.amountCents)}). Motivo: ${reason}`.slice(0, 500),
+      },
+    });
+    return { ok: true, message: "", invoiceId: created.id };
+  });
+  if (!prepared.ok || !prepared.invoiceId || prepared.message) return prepared;
+  const emitted = await emitInvoice(user, prepared.invoiceId, idempotencyKey, false);
+  return { ...emitted, invoiceId: prepared.invoiceId };
 }

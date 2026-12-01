@@ -1,5 +1,15 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Nota de crédito C, aviso de ARCA sin certificado y tarjeta de contacto ✅ (01/12/2026, rama `feat/piloto-vps`)
+
+Surgieron del testing del 01/12: "La consulta a ARCA todavía no está habilitada" y facturas "sin validez fiscal" (falta el certificado de ARCA en el VPS: es un trámite, el código ya está), y el número de prueba de Meta (+1 555) que no se puede renombrar.
+
+- **Nota de crédito C** (`invoiceType` "NC", código 13): en la factura emitida, "Anular con nota de crédito" (motivo + confirmación). Anula por el total, con la fecha de hoy y el mismo receptor; numeración propia; una sola por factura (bloqueo `nc|factura`). Si la factura tiene CAE se pide a ARCA en el mismo ambiente con la factura asociada (`CbtesAsoc`); si fue simulada, se simula; si la factura tiene CAE y hoy no hay conexión, no se emite (nunca se simula). Resta en el tablero, Mis ingresos y el bot. PDF "NOTA DE CRÉDITO C" con el comprobante asociado y el motivo. Columnas nuevas `Invoice.creditForId` y `creditReason` (SCHEMA_VERSION `nota-credito-1`; se agregan solas, sin borrar datos: probado con una base vieja). En el bot se ve, pero se emite desde la web.
+- **ARCA sin certificado:** la tarjeta "Situación en ARCA" ya no ofrece el botón ni muestra un error rojo: explica que la conexión todavía no está activa; el estudio ve qué variable falta. El bot no ofrece "Actualizar desde ARCA".
+- **Tarjeta de contacto "ContadorIA":** con `WHATSAPP_PUBLIC_NUMBER`, el bot manda la tarjeta al vincular un número o terminar el alta, y Mi perfil → WhatsApp ofrece "Guardar ContadorIA en mis contactos" (`/contacto.vcf`). WhatsApp no permite agendarse solo.
+- **No probado contra ARCA:** el orden de `CbtesAsoc` en el pedido sigue el esquema de WSFEv1 (después de `CondicionIVAReceptorId`); se prueba con el certificado de homologación. La tarjeta de contacto no se probó con Meta.
+- Pruebas: `npm run verify` 162/162 (nuevas NC1, CT1, AR0, W7, W8) + `tests/arca.ts` 10/10; typecheck OK; `next build` OK; navegador (versión compilada, copia fuera de OneDrive) 28 OK y 1 omitida (Vercel), con la anulación nueva en el recorrido del facturador. Revisado a ojo: factura anulada, nota de crédito enlazada y tarjeta de ARCA sin certificado.
+
 ## Cinco mejoras sin dependencias externas ✅ (30/11/2026, rama `feat/piloto-vps`)
 
 - **WhatsApp:** los mensajes de Meta que fallaron (o quedaron a medias por un reinicio) se reintentan solos cada 2 minutos, dentro del mismo proceso (`src/instrumentation.ts` → `src/modules/bot/retry-loop.ts`), solo los de las últimas 6 horas. Necesita `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` y `APP_URL`.

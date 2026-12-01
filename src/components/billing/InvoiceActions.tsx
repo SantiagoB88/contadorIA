@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionForm, useActionForm } from "@/components/ActionForm";
-import { deleteDraftAction, duplicateAction, emitInvoiceAction, type SimpleState, verifyInvoiceAction } from "@/modules/billing/actions";
+import { creditNoteAction, deleteDraftAction, duplicateAction, emitInvoiceAction, type SimpleState, verifyInvoiceAction } from "@/modules/billing/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Feedback } from "@/components/forms";
 
@@ -67,5 +67,52 @@ export function VerifyArcaButton({ invoiceId }: { invoiceId: string }) {
       <SubmitButton pendingText="Consultando ARCA…">Verificar con ARCA</SubmitButton>
       <Feedback state={state} />
     </ActionForm>
+  );
+}
+
+/**
+ * Anular una factura emitida con una nota de crédito C por el total. Pide motivo y una confirmación explícita.
+ * withArca = la factura tiene CAE: la nota de crédito también se pide a ARCA.
+ */
+export function CreditNotePanel({ invoiceId, idempotencyKey, withArca }: { invoiceId: string; idempotencyKey: string; withArca: boolean }) {
+  const [state, action] = useActionForm<SimpleState>(creditNoteAction, {});
+  return (
+    <details className="rounded-lg border border-slate-200 bg-white p-4">
+      <summary className="cursor-pointer text-sm font-medium text-red-700">Anular con nota de crédito</summary>
+      <ActionForm form={action} className="mt-3 space-y-3">
+        <input type="hidden" name="invoiceId" value={invoiceId} />
+        <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
+        <p className="text-sm text-slate-700">
+          Se emite una <strong>nota de crédito C por el total</strong>, con la fecha de hoy y el mismo receptor. La factura
+          queda anulada y deja de sumar en tus ingresos.
+          {withArca
+            ? " Como la factura tiene CAE, la nota de crédito también se pide a ARCA."
+            : " Como la factura fue simulada, la nota de crédito también es simulada."}
+        </p>
+        <div>
+          <label htmlFor={`nc-reason-${invoiceId}`} className="block text-sm font-medium text-slate-700">
+            Motivo
+          </label>
+          <textarea
+            id={`nc-reason-${invoiceId}`}
+            name="reason"
+            rows={2}
+            minLength={5}
+            maxLength={300}
+            required
+            placeholder="Por ejemplo: importe equivocado, se facturó dos veces"
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" name="confirm" required className="mt-0.5 h-4 w-4 accent-brand-600" />
+          <span>Entiendo que la anulación no se puede deshacer.</span>
+        </label>
+        <Feedback state={state} />
+        <SubmitButton pendingText="Emitiendo la nota de crédito…" className="w-full sm:w-auto">
+          Emitir nota de crédito
+        </SubmitButton>
+      </ActionForm>
+    </details>
   );
 }

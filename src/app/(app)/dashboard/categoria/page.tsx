@@ -11,7 +11,7 @@ import { MarginCard, formatPercent } from "@/components/dashboard/DashboardCards
 import { ScaleStatusBadge, validityText } from "@/components/fiscal/FiscalViews";
 import { Badge, Card, EmptyState, Notice, PageHeader } from "@/components/ui";
 import { PadronCard } from "@/components/fiscal/PadronCard";
-import { getPadronView } from "@/modules/fiscal/padron";
+import { getPadronView, padronEnabled } from "@/modules/fiscal/padron";
 import { evaluationLines } from "@/modules/dashboard/limit-text";
 import { NO_INFO } from "@/modules/dashboard/period-text";
 import { todayAR } from "@/lib/dates";
@@ -79,7 +79,7 @@ export default async function CategoryPage({ searchParams }: { searchParams: Sea
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-2">
-          <PadronCard view={padron} taxpayerId={taxpayer.id} />
+          <PadronCard view={padron} taxpayerId={taxpayer.id} enabled={padronEnabled()} />
           <Card>
             <h2 className="font-semibold text-navy">Categoría registrada</h2>
             <p className="tabular mt-2 text-3xl font-semibold text-navy">{category.code ?? "Sin informar"}</p>

@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { invoiceKindLabel } from "./kinds";
 import { DOC_TYPE_LABEL, TAX_CONDITION_LABEL } from "@/lib/constants";
 import { formatCuit } from "@/lib/cuit";
 import { formatDateAR, formatDateTimeAR } from "@/lib/dates";
@@ -24,6 +25,9 @@ type PdfInvoice = {
   cae?: string | null;
   caeDueDate?: string | null;
   arcaEnv?: string | null;
+  // Nota de crédito: la factura que anula ("Factura C 00001-00000005 del 01/12/2026") y el motivo.
+  associatedText?: string | null;
+  creditReason?: string | null;
 };
 
 const WATERMARK = "SIMULACIÓN SIN VALIDEZ FISCAL";
@@ -68,7 +72,8 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   const mark = production ? null : authorized ? "HOMOLOGACION - SIN VALIDEZ FISCAL" : WATERMARK;
   const doc = await PDFDocument.create();
   const numberText = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
-  doc.setTitle(production ? `Factura ${numberText}` : authorized ? `Factura de homologación ${numberText}` : `Factura de demostración ${numberText}`);
+  const kind = invoiceKindLabel(invoice).replace(/ C$/, "");
+  doc.setTitle(production ? `${kind} ${numberText}` : authorized ? `${kind} de homologación ${numberText}` : `${kind} de demostración ${numberText}`);
   doc.setProducer(production ? "ContadorIA" : authorized ? "ContadorIA (homologación de ARCA)" : "ContadorIA (modo DEMO)");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -107,7 +112,7 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   let y = height - 70;
 
   // Encabezado
-  page.drawText("FACTURA C", { x: margin, y, size: 20, font: bold, color: DARK });
+  page.drawText(safe(invoiceKindLabel(invoice).toUpperCase()), { x: margin, y, size: 20, font: bold, color: DARK });
   textRight(page, formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number), right, y + 4, bold, 13);
   y -= 18;
   page.drawText(
@@ -122,6 +127,16 @@ export async function buildInvoicePdf(invoice: PdfInvoice): Promise<Uint8Array> 
   );
   textRight(page, `Fecha: ${formatDateAR(invoice.issueDate)}`, right, y, regular, 10);
   y -= 30;
+  if (invoice.associatedText) {
+    page.drawText(safe(`Comprobante asociado: ${invoice.associatedText}`), { x: margin, y: y + 12, size: 10, font: bold, color: DARK });
+    if (invoice.creditReason) {
+      for (const line of wrap(`Motivo: ${invoice.creditReason}`, regular, 9, right - margin).slice(0, 2)) {
+        y -= 12;
+        page.drawText(line, { x: margin, y: y + 12, size: 9, font: regular, color: GRAY });
+      }
+    }
+    y -= 22;
+  }
 
   // Emisor y receptor
   const col2 = margin + (right - margin) / 2 + 10;

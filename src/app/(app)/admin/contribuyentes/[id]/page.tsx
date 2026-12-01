@@ -20,7 +20,7 @@ import { DocumentCorrectionForms, DocumentUploadForm, DocumentVisibilityButton }
 import { RequestList, docCategoryLabel } from "@/components/requests/RequestViews";
 import { DOC_CATEGORY_LABEL } from "@/lib/constants";
 import { PadronCard } from "@/components/fiscal/PadronCard";
-import { arcaStartMonth, getPadronView } from "@/modules/fiscal/padron";
+import { arcaStartMonth, getPadronView, padronEnabled, padronSetupHint } from "@/modules/fiscal/padron";
 
 export const metadata = { title: "Administrar contribuyente · ContadorIA" };
 
@@ -75,7 +75,7 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
         </Link>
       </PageHeader>
 
-      <PadronCard view={padron} taxpayerId={taxpayer.id} staff />
+      <PadronCard view={padron} taxpayerId={taxpayer.id} staff enabled={padronEnabled()} setupHint={padronSetupHint()} />
 
       <Card>
         <h2 className="font-semibold text-navy">Inicio de actividad</h2>

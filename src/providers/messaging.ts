@@ -69,6 +69,21 @@ class NotConfiguredTransport implements MessagingTransport {
 export function metaPayload(to: string, message: BotMessage): Record<string, unknown> {
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to: to.replace(/^\+/, "") };
   if (message.kind === "text") return { ...base, type: "text", text: { body: message.text } };
+  if (message.kind === "contact") {
+    // Tarjeta de contacto: un toque y queda agendado como "ContadorIA". Si Meta la rechaza, sale como texto.
+    return {
+      ...base,
+      type: "contacts",
+      contacts: [
+        {
+          name: { formatted_name: message.name, first_name: message.name },
+          org: { company: message.name },
+          phones: [{ phone: `+${message.phoneDigits}`, type: "WORK", wa_id: message.phoneDigits }],
+          ...(message.url ? { urls: [{ url: message.url, type: "WORK" }] } : {}),
+        },
+      ],
+    };
+  }
   if (message.kind === "buttons") {
     return {
       ...base,

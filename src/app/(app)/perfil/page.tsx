@@ -9,6 +9,7 @@ import { AssociationForm, ChangePasswordForm, ProfileForm } from "@/components/a
 import { LinkCodeForm, UnlinkMyWhatsAppForm } from "@/components/bot/WhatsAppForms";
 import { getUserLink } from "@/modules/bot/links";
 import { maskPhone } from "@/lib/phone";
+import { contactCard } from "@/lib/whatsapp-contact";
 import { getSetup, HELP_REASONS, SETUP_STATUS_LABEL, type SetupStatus } from "@/modules/profile/setup";
 import { HelpRequestForm } from "@/components/profile/HelpRequestForm";
 
@@ -65,6 +66,7 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
   ]);
 
   const setup = isClient ? await getSetup(user) : null;
+  const card = contactCard();
 
   return (
     <div className="space-y-6">
@@ -253,6 +255,21 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
                 sirve una sola vez. Nunca te vamos a pedir tu contraseña ni tu clave fiscal por WhatsApp.
               </p>
               <LinkCodeForm />
+            </div>
+          )}
+          {card && (
+            <div className="mt-4 border-t border-slate-100 pt-4 text-sm text-slate-700">
+              <p>
+                El WhatsApp de ContadorIA es el <strong className="tabular">{card.phoneDisplay}</strong>. Guardalo en tus contactos para
+                encontrarlo rápido y reconocer que somos nosotros.
+              </p>
+              <a
+                href="/contacto.vcf"
+                download="ContadorIA.vcf"
+                className="mt-2 inline-block rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-navy hover:bg-slate-50"
+              >
+                Guardar ContadorIA en mis contactos
+              </a>
             </div>
           )}
         </Card>

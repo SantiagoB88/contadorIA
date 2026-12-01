@@ -121,3 +121,9 @@ Errores frecuentes: WSFE `600` (token: falta autorizar **wsfe** en WSASS o el CU
 - PDF con número, CAE y vencimiento; en homologación con marca "HOMOLOGACIÓN - SIN VALIDEZ FISCAL". Código QR de ARCA (RG 4892): URL `https://www.afip.gob.ar/fe/qr/?p=` + JSON versión 1 en base64 (`src/modules/billing/arca-qr.ts`). Solo en facturas autorizadas; en homologación el QR no encuentra el comprobante en ARCA (se aclara en el PDF).
 - Las autorizadas en homologación **no suman** como ingresos.
 - Probado de verdad: `FEDummy` de homologación OK y `FECompUltimoAutorizado` con token falso → error 600 (formato correcto). **Falta** la autorización de `wsfe` en WSASS para pedir un CAE real de prueba.
+
+## Nota de crédito C (01/12/2026)
+
+- Tipo de comprobante 13, con la factura asociada en `CbtesAsoc` (tipo 11, punto de venta, número, CUIT del emisor y fecha) después de `CondicionIVAReceptorId`. El período del servicio es el de la factura que anula. Numeración propia (`FECompUltimoAutorizado` con tipo 13) y el mismo bloqueo por emisor, punto de venta y tipo.
+- Solo por el total y una por factura. Si la factura tiene CAE, la nota de crédito se pide a ARCA en el mismo ambiente; si hoy no hay conexión para ese emisor, no se emite (nunca se simula la anulación de una factura real).
+- Probado con el doble de WSFEv1 de `tests/verify.ts` (W7, W8). **Falta** probarla contra ARCA en homologación cuando esté el certificado: emitir una factura de prueba, anularla y revisar que ARCA acepte el `CbtesAsoc`.

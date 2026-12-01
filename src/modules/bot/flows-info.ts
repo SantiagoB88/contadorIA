@@ -1,4 +1,5 @@
 import { formatARS, parseAmountToCents } from "@/lib/money";
+import { isCreditNote, signedInvoiceCents } from "@/modules/billing/kinds";
 import { formatDateAR, formatDateTimeAR, todayAR } from "@/lib/dates";
 import { COUNTED_INVOICE_STATUSES, DOC_CATEGORY_LABEL } from "@/lib/constants";
 import { computeMargin, getDashboardData, getInvoices, resolveCutDate, type MarginInfo } from "@/modules/dashboard/metrics";
@@ -12,7 +13,7 @@ import { evaluationLines, limitHeadline, limitPeriod, limitText } from "@/module
 import { actions, on, textSteps } from "./registry";
 import { docRequestRows } from "./flows-ops";
 import { billingDetail, billingHeadline, CATEGORY_NOT_SET, DUE_NO_DATA } from "@/modules/dashboard/period-text";
-import { getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
+import { getPadronView, PADRON_STATUS, padronEnabled, padronLines, refreshTaxpayerPadron } from "@/modules/fiscal/padron";
 
 // Consultas: Mi resumen, Categoría y límites, Deudas y vencimientos, Ver documentos.
 // Mismos servicios que el tablero: los importes coinciden con la web para el mismo contribuyente y período.
@@ -145,7 +146,7 @@ on(
       rows.length === 0
         ? `Sin comprobantes computables del ${formatDateAR(from)} al ${formatDateAR(to)}.`
         : `Comprobantes del ${formatDateAR(from)} al ${formatDateAR(to)}${rows.length > 8 ? ` (los 8 más recientes de ${rows.length})` : ""}:\n${shown
-            .map((i) => `• ${formatDateAR(i.issueDate)} · ${i.recipientName} · ${formatARS(i.amountCents)}`)
+            .map((i) => `• ${formatDateAR(i.issueDate)} · ${i.recipientName} · ${formatARS(signedInvoiceCents(i))}${isCreditNote(i) ? " (nota de crédito)" : ""}`)
             .join("\n")}\nLista completa en la web: ${ctx.origin}/dashboard/movimientos?c=${tp.id}&desde=${from}&hasta=${to}`,
     );
     ctx.buttons("¿Algo más?", [
@@ -193,9 +194,11 @@ on(
       { title: "Ver detalle", desc: "Escala aplicada y categoría orientativa", a: "k.detalle" },
       { title: "Simular un importe", desc: "Cuánto te quedaría hasta el límite", a: "k.simular" },
       { title: "Ver otra fecha", desc: "Categoría y tope de un mes anterior", a: "k.meses", v: "0" },
-      padron.last?.status === PADRON_STATUS.PENDIENTE
-        ? { title: "Reintentar en ARCA", desc: "Volver a consultar tu inscripción", a: "k.arca" }
-        : { title: "Actualizar desde ARCA", desc: "Consultar tu inscripción de nuevo", a: "k.arca" },
+      ...(!padronEnabled()
+        ? []
+        : padron.last?.status === PADRON_STATUS.PENDIENTE
+          ? [{ title: "Reintentar en ARCA", desc: "Volver a consultar tu inscripción", a: "k.arca" }]
+          : [{ title: "Actualizar desde ARCA", desc: "Consultar tu inscripción de nuevo", a: "k.arca" }]),
       { title: "Consultar mi categoría", desc: "Mandar una consulta al estudio", a: "s.nueva", v: "crear|CATEGORIA" },
       { title: T.menu, a: "menu" },
     ]);

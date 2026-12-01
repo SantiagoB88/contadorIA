@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { ARCA_CBTE_TYPE } from "./kinds";
 import { CBTE_FACTURA_C } from "@/providers/arca/wsfe";
 
 // Código QR de ARCA para comprobantes electrónicos (RG 4892/2020, "Especificaciones del código QR", versión 1).
@@ -18,6 +19,8 @@ export type QrInvoice = {
   recipientDocType: string | null;
   recipientDocNumber: string | null;
   cae?: string | null;
+  /** "C" (factura) o "NC" (nota de crédito). Sin dato, factura C. */
+  invoiceType?: string | null;
   taxpayer: { cuit: string };
 };
 
@@ -33,7 +36,7 @@ export function arcaQrData(inv: QrInvoice): Record<string, string | number> | nu
     fecha: inv.issueDate,
     cuit: Number(inv.taxpayer.cuit),
     ptoVta: inv.pointOfSale,
-    tipoCmp: CBTE_FACTURA_C,
+    tipoCmp: ARCA_CBTE_TYPE[inv.invoiceType ?? ""] ?? CBTE_FACTURA_C,
     nroCmp: inv.number,
     // Importe con dos decimales, sin pasar por coma flotante.
     importe: Number(`${sign}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`),

@@ -8,8 +8,9 @@ import { childText, childrenOf, find, parseXml, type XmlNode } from "./xml";
 
 export const WSFE_SERVICE = "wsfe";
 const NS = "http://ar.gov.afip.dif.FEV1/";
-/** Tipo de comprobante 11 = Factura C. */
+/** Tipo de comprobante 11 = Factura C; 13 = Nota de crédito C. */
 export const CBTE_FACTURA_C = 11;
+export const CBTE_NOTA_CREDITO_C = 13;
 
 export type WsfeMessage = { code: string; msg: string };
 
@@ -26,6 +27,8 @@ export type CaeRequest = {
   serviceTo?: string;
   paymentDue?: string;
   receiverVatCondition: number; // CondicionIVAReceptorId
+  /** Nota de crédito: el comprobante que anula (CbtesAsoc). */
+  associated?: { type: number; pointOfSale: number; number: number; cuit: string; date: string };
 };
 
 export type CaeResponse =
@@ -86,6 +89,14 @@ export function caeRequestXml(req: CaeRequest): string {
     "<ar:MonId>PES</ar:MonId>",
     "<ar:MonCotiz>1</ar:MonCotiz>",
     `<ar:CondicionIVAReceptorId>${req.receiverVatCondition}</ar:CondicionIVAReceptorId>`,
+    ...(req.associated
+      ? [
+          "<ar:CbtesAsoc><ar:CbteAsoc>" +
+            `<ar:Tipo>${req.associated.type}</ar:Tipo><ar:PtoVta>${req.associated.pointOfSale}</ar:PtoVta><ar:Nro>${req.associated.number}</ar:Nro>` +
+            `<ar:Cuit>${req.associated.cuit}</ar:Cuit><ar:CbteFch>${ymdCompact(req.associated.date)}</ar:CbteFch>` +
+            "</ar:CbteAsoc></ar:CbtesAsoc>",
+        ]
+      : []),
   ];
   return (
     `<ar:FeCAEReq><ar:FeCabReq><ar:CantReg>1</ar:CantReg><ar:PtoVta>${req.pointOfSale}</ar:PtoVta><ar:CbteTipo>${req.cbteType}</ar:CbteTipo></ar:FeCabReq>` +

@@ -5,7 +5,7 @@ import { isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { formatDateTimeAR } from "@/lib/dates";
 import type { CurrentUser } from "@/lib/auth";
 import { getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
-import { ArcaError, padronConsultant, type PadronPersona, type PadronSource } from "@/providers/padron";
+import { ArcaError, padronConfigProblem, padronConsultant, type PadronPersona, type PadronSource } from "@/providers/padron";
 
 // Verificación de la inscripción de un CUIT en ARCA, guardada en la ficha compartida (PadronCheck). La usan igual
 // el bot y la web: los textos salen de padronLines(), así los dos canales muestran lo mismo.
@@ -85,7 +85,13 @@ export type ConsultResult =
   | { ok: true; view: PadronView; reused: boolean }
   | { ok: false; reason: "CUIT_INVALIDO" | "SIN_CONEXION" | "SIN_ACCESO" | "LIMITE"; message: string };
 
-export const PADRON_NOT_CONFIGURED = "La consulta a ARCA todavía no está habilitada en este servidor.";
+export const PADRON_NOT_CONFIGURED =
+  "La conexión con ARCA todavía no está activa. Cuando el estudio la active, vas a poder consultar la inscripción desde acá.";
+
+/** Hay consulta al padrón configurada en este servidor (certificado y variables). Sin ella no se ofrece el botón. */
+export function padronEnabled(): boolean {
+  return !!padronConsultant();
+}
 
 /**
  * Consulta el padrón y guarda el resultado en la ficha. Nunca tira por fallas de ARCA: las guarda como PENDIENTE.
@@ -201,4 +207,10 @@ export function padronLines(view: PadronView, opts: { staff?: boolean } = {}): s
 /** Mes de inicio informado por ARCA (AAAA-MM), si hay. ARCA no da el día: hay que pedirlo. */
 export function arcaStartMonth(view: PadronView): string | null {
   return view.verified?.monotributoSince ?? view.last?.monotributoSince ?? null;
+}
+
+/** Texto para el estudio cuando falta la conexión: qué falta (nombres de variables, nunca valores). */
+export function padronSetupHint(): string | null {
+  const problem = padronConfigProblem();
+  return problem ? `Falta el certificado de ARCA en el servidor. ${problem} La guía está en docs/arca-integracion.md.` : null;
 }

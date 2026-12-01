@@ -1,4 +1,5 @@
 import { requireModule } from "@/lib/plan-guard";
+import { signedInvoiceCents } from "@/modules/billing/kinds";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { BILLING_SIMULATED_NOTICE, ROLES } from "@/lib/constants";
@@ -185,7 +186,7 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
                 <Link href={`/facturas/${inv.id}`} className="block space-y-1 px-4 py-3 text-sm hover:bg-slate-50">
                   <div className="flex items-start justify-between gap-3">
                     <p className="min-w-0 font-medium text-navy">{inv.recipientName}</p>
-                    <p className="tabular shrink-0 font-semibold">{formatARS(inv.amountCents)}</p>
+                    <p className="tabular shrink-0 font-semibold">{formatARS(signedInvoiceCents(inv))}</p>
                   </div>
                   <p className="truncate text-slate-600">{inv.description}</p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -225,7 +226,7 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
                     <td className="px-4 py-3">
                       <InvoiceStatusBadge status={inv.status} />
                     </td>
-                    <td className="tabular whitespace-nowrap px-4 py-3 text-right">{formatARS(inv.amountCents)}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-3 text-right">{formatARS(signedInvoiceCents(inv))}</td>
                   </tr>
                 ))}
               </tbody>

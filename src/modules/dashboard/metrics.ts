@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { signedInvoiceCents } from "@/modules/billing/kinds";
 import { APP_MODE, COUNTED_INVOICE_STATUSES } from "@/lib/constants";
 import { percentTenths } from "@/lib/money";
 import {
@@ -161,7 +162,7 @@ export async function getDashboardData(taxpayer: TaxpayerInput, cutDate: string)
         status: { in: COUNTED_INVOICE_STATUSES },
         issueDate: { gte: ranges.movil12.from, lte: cutDate },
       },
-      select: { issueDate: true, amountCents: true },
+      select: { issueDate: true, amountCents: true, invoiceType: true },
     }),
     findScaleForDate(taxpayer.studyId, cutDate),
     getCategoryAt(taxpayer, cutDate),
@@ -183,7 +184,7 @@ export async function getDashboardData(taxpayer: TaxpayerInput, cutDate: string)
     let count = 0;
     for (const inv of invoices) {
       if (inv.issueDate >= from && inv.issueDate <= to) {
-        total += inv.amountCents;
+        total += signedInvoiceCents(inv); // la nota de crédito resta
         count += 1;
       }
     }

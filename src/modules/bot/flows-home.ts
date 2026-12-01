@@ -81,6 +81,7 @@ export async function tryLinkCode(ctx: Ctx, code: string) {
   }
   ctx.resetFlow();
   ctx.say(T.linked(firstName(result.userName)));
+  ctx.contactCard();
   ctx.buttons("¿Seguimos?", [{ title: T.menuButton, a: "menu" }]);
 }
 

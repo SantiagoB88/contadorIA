@@ -5,6 +5,7 @@ import { addDaysYmd, formatDateAR } from "@/lib/dates";
 import { formatARS } from "@/lib/money";
 import { ArcaError } from "@/providers/arca/wsaa";
 import { CBTE_FACTURA_C, type CaeRequest, type WsfeMessage } from "@/providers/arca/wsfe";
+import { ARCA_CBTE_TYPE, invoiceKindLabel, invoiceTypePrefix, isCreditNote } from "./kinds";
 import { wsfeFor, type WsfeSetup } from "@/providers/arca/wsfe-setup";
 import { LockBusyError, withArcaLock } from "./arca-lock";
 import { ARCA_DOC_TYPE } from "./arca-qr";
@@ -25,22 +26,37 @@ export type ArcaEmitResult = { ok: boolean; message: string; status: string };
 // CondicionIVAReceptorId (RG 5616): 1 responsable inscripto · 4 exento · 5 consumidor final · 6 monotributo.
 const VAT_CONDITION: Record<string, number> = { RESPONSABLE_INSCRIPTO: 1, EXENTO: 4, CONSUMIDOR_FINAL: 5, MONOTRIBUTO: 6 };
 
-const lockKey = (cuit: string, setup: WsfeSetup) => `${setup.client.env}|${cuit}|${setup.pointOfSale}|${CBTE_FACTURA_C}`;
+const cbteTypeOf = (inv: { invoiceType: string | null }) => ARCA_CBTE_TYPE[inv.invoiceType ?? ""] ?? CBTE_FACTURA_C;
+const lockKey = (cuit: string, setup: WsfeSetup, cbteType: number) => `${setup.client.env}|${cuit}|${setup.pointOfSale}|${cbteType}`;
 const envLabel = (env: string | null) => (env === "PRODUCCION" ? "" : " en homologación (prueba de ARCA, sin validez fiscal)");
 const joinMsgs = (m: WsfeMessage[]) => m.map((e) => `${e.code} ${e.msg}`.trim()).join(" · ");
 
-export function arcaAuthorizedMessage(inv: { pointOfSale: number | null; number: number | null; cae: string | null; caeDueDate: string | null; arcaEnv: string | null }) {
-  const nro = `C ${String(inv.pointOfSale ?? 0).padStart(5, "0")}-${String(inv.number ?? 0).padStart(8, "0")}`;
-  return `Factura ${nro} autorizada por ARCA${envLabel(inv.arcaEnv)}. CAE ${inv.cae}, vence el ${inv.caeDueDate ? formatDateAR(inv.caeDueDate) : "—"}.`;
+export function arcaAuthorizedMessage(inv: {
+  pointOfSale: number | null;
+  number: number | null;
+  cae: string | null;
+  caeDueDate: string | null;
+  arcaEnv: string | null;
+  invoiceType?: string | null;
+}) {
+  const type = inv.invoiceType ?? "C";
+  const nro = `${invoiceTypePrefix(type)} ${String(inv.pointOfSale ?? 0).padStart(5, "0")}-${String(inv.number ?? 0).padStart(8, "0")}`;
+  const kind = isCreditNote({ invoiceType: type }) ? "Nota de crédito" : "Factura";
+  return `${kind} ${nro} autorizada por ARCA${envLabel(inv.arcaEnv)}. CAE ${inv.cae}, vence el ${inv.caeDueDate ? formatDateAR(inv.caeDueDate) : "—"}.`;
 }
+
+/** Factura que anula una nota de crédito (va en CbtesAsoc). */
+export type AssociatedInvoice = { pointOfSale: number; number: number; date: string };
 export const PENDING_MESSAGE =
   "ARCA no respondió a tiempo y la factura pudo haber quedado autorizada. Antes de volver a emitirla la consultamos: tocá Verificar con ARCA en unos minutos.";
 
-function caeRequest(inv: FullInvoice, setup: WsfeSetup, number: number): CaeRequest {
-  const first = `${inv.issueDate.slice(0, 7)}-01`;
+function caeRequest(inv: FullInvoice, setup: WsfeSetup, number: number, associated?: AssociatedInvoice): CaeRequest {
+  // Nota de crédito: el período del servicio es el de la factura que anula.
+  const periodEnd = associated?.date ?? inv.issueDate;
+  const first = `${periodEnd.slice(0, 7)}-01`;
   return {
     pointOfSale: setup.pointOfSale,
-    cbteType: CBTE_FACTURA_C,
+    cbteType: cbteTypeOf(inv),
     number,
     concept: setup.concept,
     docType: ARCA_DOC_TYPE[inv.recipientDocType ?? "SIN_IDENTIFICAR"] ?? 99,
@@ -48,35 +64,40 @@ function caeRequest(inv: FullInvoice, setup: WsfeSetup, number: number): CaeRequ
     date: inv.issueDate,
     totalCents: inv.amountCents,
     serviceFrom: first,
-    serviceTo: inv.issueDate,
+    serviceTo: periodEnd,
     paymentDue: addDaysYmd(inv.issueDate, 0),
     receiverVatCondition: VAT_CONDITION[inv.recipientTaxCondition ?? "CONSUMIDOR_FINAL"] ?? 5,
+    ...(associated
+      ? { associated: { type: CBTE_FACTURA_C, pointOfSale: associated.pointOfSale, number: associated.number, cuit: inv.taxpayer.cuit, date: associated.date } }
+      : {}),
   };
 }
 
 /** Pide el CAE. La factura ya está EN_PROCESO (lo marca emitInvoice con su intento). */
-export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: string): Promise<ArcaEmitResult> {
+export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: string, associated?: AssociatedInvoice): Promise<ArcaEmitResult> {
   const cuit = inv.taxpayer.cuit;
+  const cbteType = cbteTypeOf(inv);
+  const kind = isCreditNote(inv) ? "nota de crédito" : "factura";
   const backToDraft = (message: string) =>
     prisma.invoice
       .update({ where: { id: inv.id }, data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null } })
       .then(() => ({ ok: false, message, status: INVOICE_STATUS.BORRADOR }));
   try {
-    return await withArcaLock(lockKey(cuit, setup), async () => {
+    return await withArcaLock(lockKey(cuit, setup, cbteType), async () => {
       let last: number;
       try {
-        last = await setup.client.lastAuthorized(cuit, setup.pointOfSale, CBTE_FACTURA_C);
+        last = await setup.client.lastAuthorized(cuit, setup.pointOfSale, cbteType);
       } catch (err) {
         return backToDraft(`No se pudo consultar ARCA (no se pidió el CAE): ${err instanceof Error ? err.message : "error"}. Podés reintentar.`);
       }
       const number = last + 1;
       await prisma.invoice.update({
         where: { id: inv.id },
-        data: { arcaEnv: setup.client.env, pointOfSale: setup.pointOfSale, invoiceType: "C", number, arcaRequestedAt: new Date() },
+        data: { arcaEnv: setup.client.env, pointOfSale: setup.pointOfSale, invoiceType: inv.invoiceType ?? "C", number, arcaRequestedAt: new Date() },
       });
       let resp;
       try {
-        resp = await setup.client.requestCae(cuit, caeRequest(inv, setup, number));
+        resp = await setup.client.requestCae(cuit, caeRequest(inv, setup, number, associated));
       } catch (err) {
         // Se perdió la respuesta: pudo haber quedado autorizada. No se vuelve a borrador.
         await prisma.invoice.update({ where: { id: inv.id }, data: { status: INVOICE_STATUS.PENDIENTE_VERIFICACION } });
@@ -105,7 +126,7 @@ export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: 
         data: { status: INVOICE_STATUS.RECHAZADO, number: null, arcaResult: resp.result, rejectionReason: reason, arcaObservations: reason },
       });
       await audit(inv, actorId, "INVOICE_REJECTED", `ARCA: ${reason}`);
-      return { ok: false, message: `ARCA rechazó la factura: ${reason}`, status: INVOICE_STATUS.RECHAZADO };
+      return { ok: false, message: `ARCA rechazó la ${kind}: ${reason}`, status: INVOICE_STATUS.RECHAZADO };
     });
   } catch (err) {
     if (err instanceof LockBusyError) return backToDraft(err.message);
@@ -128,8 +149,8 @@ export async function verifyPendingInvoice(inv: FullInvoice, actorId: string): P
   const cuit = inv.taxpayer.cuit;
   const number = inv.number;
   try {
-    return await withArcaLock(lockKey(cuit, setup), async () => {
-      const found = await setup.client.consult(cuit, inv.pointOfSale!, CBTE_FACTURA_C, number);
+    return await withArcaLock(lockKey(cuit, setup, cbteTypeOf(inv)), async () => {
+      const found = await setup.client.consult(cuit, inv.pointOfSale!, cbteTypeOf(inv), number);
       if (found && found.cae && found.totalCents === inv.amountCents) {
         const updated = await prisma.invoice.update({
           where: { id: inv.id },
@@ -146,7 +167,7 @@ export async function verifyPendingInvoice(inv: FullInvoice, actorId: string): P
         data: { status: INVOICE_STATUS.BORRADOR, number: null, arcaRequestedAt: null, arcaEnv: null, rejectionReason: null },
       });
       await audit(inv, actorId, "INVOICE_ARCA_VERIFIED", detail);
-      return { ok: false, message: `${detail} La factura volvió a borrador: podés emitirla de nuevo.`, status: INVOICE_STATUS.BORRADOR };
+      return { ok: false, message: `${detail} ${isCreditNote(inv) ? "La nota de crédito" : "La factura"} volvió a borrador: podés emitirla de nuevo.`, status: INVOICE_STATUS.BORRADOR };
     });
   } catch (err) {
     if (err instanceof LockBusyError || err instanceof ArcaError) {

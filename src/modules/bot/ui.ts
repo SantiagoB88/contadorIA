@@ -24,7 +24,9 @@ export type Choice = { id: string; title: string; description?: string };
 export type BotMessage =
   | { kind: "text"; text: string }
   | { kind: "buttons"; text: string; buttons: Choice[]; footer?: string }
-  | { kind: "list"; text: string; button: string; sections: { title?: string; rows: Choice[] }[]; footer?: string };
+  | { kind: "list"; text: string; button: string; sections: { title?: string; rows: Choice[] }[]; footer?: string }
+  /** Tarjeta de contacto para agendar el número del bot. "text" es lo que se ve si el cliente no la muestra. */
+  | { kind: "contact"; text: string; name: string; phoneDigits: string; url?: string };
 
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -75,7 +77,7 @@ export function choicesOf(message: BotMessage): Choice[] {
  * puede responder con el número (el motor lo traduce a la misma opción).
  */
 export function fallbackText(message: BotMessage): string {
-  if (message.kind === "text") return message.text;
+  if (message.kind === "text" || message.kind === "contact") return message.text;
   const options = choicesOf(message)
     .map((c, i) => `${i + 1}. ${c.title}${c.description ? ` — ${c.description}` : ""}`)
     .join("\n");

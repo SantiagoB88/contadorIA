@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { isCreditNote } from "@/modules/billing/kinds";
 import { APP_MODE, INVOICE_SOURCE, INVOICE_STATUS, STATUS_LABEL, TAX_CONDITION_LABEL } from "@/lib/constants";
 import { formatARS, formatQuantity, parseAmountToCents, parseQuantityMilli } from "@/lib/money";
 import { addDaysYmd, formatDateAR, todayAR } from "@/lib/dates";
@@ -850,7 +851,11 @@ on(
     ctx.say(
       `${invoice.number ? formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number) : "Borrador"} · ${STATUS_LABEL[invoice.status] ?? invoice.status}\n• Fecha: ${formatDateAR(
         invoice.issueDate,
-      )}\n• Receptor: ${invoice.recipientName}\n${invoice.items.map((i) => `• ${i.description}: ${formatARS(i.subtotalCents)}`).join("\n")}\n• Total: ${formatARS(invoice.amountCents)}`,
+      )}\n• Receptor: ${invoice.recipientName}\n${invoice.items.map((i) => `• ${i.description}: ${formatARS(i.subtotalCents)}`).join("\n")}\n• Total: ${formatARS(invoice.amountCents)}${
+        isCreditNote(invoice)
+          ? `\nEs una nota de crédito: anula una factura y resta en tus ingresos.${invoice.creditReason ? ` Motivo: ${invoice.creditReason}` : ""}`
+          : ""
+      }`,
     );
     ctx.list("¿Qué querés hacer?", "Ver opciones", [
       ...(invoice.status === INVOICE_STATUS.SIMULADO || invoice.status === INVOICE_STATUS.AUTORIZADO
@@ -922,6 +927,11 @@ on("f.retomar", async (ctx, id) => {
   const invoice = id ? await getAuthorizedInvoice(ctx.user, id) : null;
   if (!invoice || invoice.status !== INVOICE_STATUS.BORRADOR || invoice.source !== INVOICE_SOURCE.FACTURADOR) {
     ctx.say("Ese borrador ya no está disponible.");
+    return showMenu(ctx);
+  }
+  if (isCreditNote(invoice)) {
+    // La nota de crédito copia la factura que anula y se emite desde la web (con motivo y confirmación).
+    ctx.say(`Esa nota de crédito se emite desde la web: ${ctx.origin}/facturas/${invoice.id}`);
     return showMenu(ctx);
   }
   ctx.taxpayerId = invoice.taxpayerId;

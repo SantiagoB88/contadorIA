@@ -296,11 +296,17 @@ model Invoice {
   arcaResult            String? // A (aprobado) | R (rechazado) | P (parcial)
   arcaObservations      String?
   arcaRequestedAt       DateTime? // cuándo se pidió el CAE (si se perdió la respuesta, se consulta antes de reintentar)
+  // Nota de crédito C (invoiceType "NC"): anula por completo la factura creditForId. Sin relación declarada (columna
+  // simple) para no depender del orden al restaurar. Una sola por factura: lo controla el código con un bloqueo
+  // (agregar una restricción única a una base existente lo frena `prisma db push`).
+  creditForId           String?
+  creditReason          String?
   items                 InvoiceItem[]
   attempts              InvoiceAttempt[]
 
   @@index([taxpayerId, issueDate])
   @@index([taxpayerId, source, status])
+  @@index([creditForId])
 }
 
 // Receptores guardados para reutilizar en próximas facturas.

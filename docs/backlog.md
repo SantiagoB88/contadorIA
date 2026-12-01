@@ -6,7 +6,10 @@
 - [x] Solicitud de asociación por CUIT, aprobación / rechazo / revocación, suspensión de usuarios
 - [ ] Rol **operador** con clientes asignados (quedó fuera de la entrega 2 para mantenerla simple)
 - [x] Facturador demo con idempotencia y PDF sin validez fiscal
-- [ ] Facturador: notas de crédito, editar/eliminar receptores guardados, otros puntos de venta, umbral de identificación del consumidor final
+- [x] Facturador: nota de crédito C por el total (simulada o con CAE) y umbral de identificación del consumidor final
+- [ ] Facturador: nota de crédito parcial, emitirla desde el bot, editar/eliminar receptores guardados, otros puntos de venta
+- [ ] Facturas autorizadas por ARCA en producción: decidir si suman solas como ingresos (hoy solo suman los comprobantes que carga el estudio)
+- [ ] WhatsApp: número propio con nombre visible "ContadorIA" y verificación de la empresa en Meta (trámite del estudio)
 - [x] Escalas versionadas editables, historial de categoría, deudas y vencimientos
 - [x] Deudas: que el cliente pueda informar un pago con un comprobante adjunto
 - [ ] Escalas: borrar una versión cargada por error (hoy se corrige editándola)

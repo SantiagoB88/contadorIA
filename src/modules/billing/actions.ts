@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import {
+  createCreditNote,
   deleteDraft,
   duplicateAsDraft,
   emitInvoice,
@@ -104,6 +105,19 @@ async function duplicateActionAccion(_prev: SimpleState, formData: FormData): Pr
   refresh();
   redirect(`/facturas/${result.invoiceId}/editar`);
 }
+
+async function creditNoteActionAccion(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const user = await requireUser();
+  if (!(await hasModule(user, "FACTURACION"))) return { ok: false, message: notInPlan("FACTURACION") };
+  if (formData.get("confirm") !== "on") return { ok: false, message: "Marcá la casilla para confirmar la anulación." };
+  const invoiceId = str(formData, "invoiceId");
+  const result = await createCreditNote(user, invoiceId, str(formData, "reason"), str(formData, "idempotencyKey"));
+  refresh();
+  revalidatePath(`/facturas/${invoiceId}`);
+  if (result.ok && result.invoiceId) redirect(`/facturas/${result.invoiceId}`);
+  return { ok: result.ok, message: result.message };
+}
+export const creditNoteAction = demoAction(creditNoteActionAccion);
 
 // Demo de Vercel: cada acción reconstruye y guarda los datos de la demo en el navegador (ver demo-journal.ts).
 export const saveDraftAction = demoAction(saveDraftActionAccion);

@@ -358,6 +358,7 @@ on("g.crear", async (ctx) => {
       ...(publicDemoTools() ? [`(Demo: los correos no salen; se ven en ${ctx.origin}/dev/correos)`] : []),
     ].join("\n"),
   );
+  if (linked.ok) ctx.contactCard();
   ctx.buttons("¿No te llegó o el correo está mal?", [
     association.ok && association.approved ? { title: T.menuButton, a: "menu" } : { title: T.pendingStatus, a: "p.estado" },
     { title: "Reenviar correo", a: "c.activar.reenviar" },

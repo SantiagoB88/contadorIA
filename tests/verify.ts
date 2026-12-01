@@ -11,7 +11,8 @@ import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpaye
 import { cuitCheckDigit, isValidCuit, normalizeCuit } from "@/lib/cuit";
 import { parseStartDate, setStartDate } from "@/modules/taxpayers/start-date";
 import { ArcaError, setPadronConsultantForTests, setPadronForTests, simulatedPadron } from "@/providers/padron";
-import { consultPadron, getPadronView, PADRON_STATUS, padronLines, refreshTaxpayerPadron, SIGNUP_LIMIT } from "@/modules/fiscal/padron";
+import { consultPadron, getPadronView, PADRON_NOT_CONFIGURED, PADRON_STATUS, padronEnabled, padronLines, padronSetupHint, refreshTaxpayerPadron, SIGNUP_LIMIT } from "@/modules/fiscal/padron";
+import { contactCard, contactVcf } from "@/lib/whatsapp-contact";
 import { limitDetail, limitHeadline, limitText } from "@/modules/dashboard/limit-text";
 import { billingDetail, billingHeadline, billingSituation } from "@/modules/dashboard/period-text";
 import { getSetup, requestHelp } from "@/modules/profile/setup";
@@ -40,7 +41,8 @@ import {
   type DraftInput,
 } from "@/modules/billing/service";
 import { buildInvoicePdf } from "@/modules/billing/pdf";
-import { verifyInvoice } from "@/modules/billing/service";
+import { signedInvoiceCents } from "@/modules/billing/kinds";
+import { createCreditNote, verifyInvoice } from "@/modules/billing/service";
 import { caeRequestXml, type CaeRequest, type WsfeClient } from "@/providers/arca/wsfe";
 import { setWsfeForTests } from "@/providers/arca/wsfe-setup";
 import { COUNTED_INVOICE_STATUSES } from "@/lib/constants";
@@ -53,7 +55,7 @@ import { passwordVersion, readSession, signSession } from "@/lib/signed-session"
 import { receiveInbound, retryPendingInbound } from "@/modules/bot/inbound";
 import { retryTick } from "@/modules/bot/retry-loop";
 import { consumeBotInvite, createWebLinkCode, getActiveLink, listStudyLinks, unlinkChannel } from "@/modules/bot/links";
-import { simulatorTransport, type MessagingTransport } from "@/providers/messaging";
+import { metaPayload, simulatorTransport, type MessagingTransport } from "@/providers/messaging";
 import { buttonsMessage, choicesOf, fallbackText, listMessage, type BotMessage } from "@/modules/bot/ui";
 import { cleanupOldUploads, saveBotUpload, UPLOAD_KEEP_HOURS } from "@/modules/bot/uploads";
 import { notifyRequestReply, requestCode, retryNotice } from "@/modules/bot/notify";
@@ -526,6 +528,68 @@ async function main() {
     assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id: id4 } })).amountCents, 10000n);
     assert.equal((await deleteDraft(clienteA, id4)).ok, true);
   });
+  await check("NC1. nota de crédito simulada: anula por el total, resta en el tablero y no se repite", async () => {
+    const r = await saveDraft(clienteA, ana.id, draftInput({ recipientName: "Cliente a anular", saveRecipient: false }));
+    const invId = (r as { invoiceId: string }).invoiceId;
+    assert.equal((await emitInvoice(clienteA, invId, `nc-fact-${Date.now()}`, false)).ok, true);
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invId } });
+    const withInvoice = await mensualAna();
+    // Sin motivo o sin acceso: no se emite.
+    assert.equal((await createCreditNote(clienteA, invId, "no", "nc-clave-corta-1")).ok, false);
+    assert.equal((await createCreditNote(clienteB, invId, "Importe equivocado", "nc-ajena-0001")).ok, false);
+    // Doble clic: dos pedidos a la vez con la misma clave → una sola nota de crédito.
+    const key = `nc-${Date.now()}`;
+    const [a, b] = await Promise.all([createCreditNote(clienteA, invId, "Importe equivocado", key), createCreditNote(clienteA, invId, "Importe equivocado", key)]);
+    assert.ok(a.ok || b.ok, JSON.stringify([a, b]));
+    const notes = await prisma.invoice.findMany({ where: { creditForId: invId } });
+    assert.equal(notes.length, 1);
+    const nc = notes[0];
+    assert.equal(nc.invoiceType, "NC");
+    assert.equal(nc.status, "SIMULADO");
+    assert.equal(nc.number, 1); // numeración propia de las notas de crédito
+    assert.equal(nc.amountCents, inv.amountCents);
+    assert.equal(nc.creditReason, "Importe equivocado");
+    assert.match(a.ok ? a.message : b.message, /Nota de crédito emitida en simulación: NC C 00001-00000001/);
+    assert.equal(await mensualAna(), withInvoice - inv.amountCents);
+    // No se anula dos veces, no se anula una nota de crédito, no se edita ni se copia.
+    assert.match((await createCreditNote(clienteA, invId, "Otra vez", `nc-2-${Date.now()}`)).message, /ya está anulada con la nota de crédito NC C 00001-00000001/);
+    assert.equal((await createCreditNote(clienteA, nc.id, "Anular la nota", `nc-3-${Date.now()}`)).ok, false);
+    assert.equal((await duplicateAsDraft(clienteA, nc.id)).ok, false);
+    const pdf = await buildInvoicePdf({ ...(await getAuthorizedInvoice(clienteA, nc.id))!, associatedText: "Factura C 00001-00000009 del 01/12/2026" });
+    assert.ok(pdf.length > 1000);
+  });
+  await check("CT1. tarjeta de contacto ContadorIA: vCard, formato de Meta y texto de respaldo; sin número no se ofrece", async () => {
+    const saved = process.env.WHATSAPP_PUBLIC_NUMBER;
+    try {
+      delete process.env.WHATSAPP_PUBLIC_NUMBER;
+      assert.equal(contactCard(), null);
+      process.env.WHATSAPP_PUBLIC_NUMBER = "+54 9 11 5555-0000";
+      const card = contactCard()!;
+      assert.equal(card.name, "ContadorIA");
+      assert.equal(card.phoneDigits, "5491155550000");
+      assert.equal(card.phoneDisplay, "+54 9 11 5555-0000");
+      const vcf = contactVcf(card);
+      assert.ok(vcf.startsWith("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:ContadorIA\r\n"), vcf);
+      assert.ok(vcf.includes("TEL;TYPE=CELL;waid=5491155550000:+5491155550000"), vcf);
+      const msg = { kind: "contact" as const, text: "Guardá este número", name: card.name, phoneDigits: card.phoneDigits };
+      const payload = metaPayload("+5491100000000", msg) as { type: string; contacts: { name: { formatted_name: string }; phones: { wa_id: string }[] }[] };
+      assert.equal(payload.type, "contacts");
+      assert.equal(payload.contacts[0].name.formatted_name, "ContadorIA");
+      assert.equal(payload.contacts[0].phones[0].wa_id, "5491155550000");
+      assert.equal(fallbackText(msg), "Guardá este número");
+    } finally {
+      if (saved === undefined) delete process.env.WHATSAPP_PUBLIC_NUMBER;
+      else process.env.WHATSAPP_PUBLIC_NUMBER = saved;
+    }
+  });
+  await check("AR0. sin certificado de ARCA: no se ofrece la consulta y el estudio ve qué falta (sin valores)", async () => {
+    // En las verificaciones no hay variables de ARCA: la consulta real no está configurada.
+    if (!process.env.ARCA_PADRON_ENV) {
+      assert.equal(padronEnabled(), false);
+      assert.match(PADRON_NOT_CONFIGURED, /todavía no está activa/);
+      assert.match(padronSetupHint() ?? "", /Falta el certificado de ARCA en el servidor. Falta ARCA_PADRON_ENV/);
+    }
+  });
   await check("PDF de prueba se genera", async () => {
     const inv = await getAuthorizedInvoice(clienteA, draftId);
     const bytes = await buildInvoicePdf(inv!);
@@ -677,7 +741,7 @@ async function main() {
       const data = await getDashboardData(tp, today);
       for (const period of data.periods) {
         const rows = (await getInvoices(tp.id, period.from, period.to)).filter((i) => COUNTED_INVOICE_STATUSES.includes(i.status));
-        assert.equal(period.totalCents, rows.reduce((a, i) => a + i.amountCents, 0n), period.key);
+        assert.equal(period.totalCents, rows.reduce((a, i) => a + signedInvoiceCents(i), 0n), period.key);
         assert.equal(period.invoiceCount, rows.length, period.key);
       }
       const chartTotal = data.chart.reduce((a, b) => a + b.totalCents, 0n);
@@ -2203,19 +2267,21 @@ async function main() {
   {
     /** Doble de WSFEv1: numeración correlativa por punto de venta, rechazo por número fuera de orden, respuestas perdidas. */
     type Stored = { number: number; cae: string; due: string; totalCents: bigint; docNumber: string; date: string };
+    const stores = new Map<number, Map<number, Stored>>();
+    const storeOf = (type: number) => stores.get(type) ?? stores.set(type, new Map()).get(type)!;
     const fake = {
-      store: new Map<number, Stored>(),
+      store: storeOf(11),
       calls: 0,
       requests: [] as CaeRequest[],
       lose: null as null | "despues" | "antes", // "despues": autoriza y se pierde la respuesta; "antes": no llega a ARCA
       reject: null as null | { code: string; msg: string },
       delayMs: 0,
     };
-    const last = () => Math.max(0, ...fake.store.keys());
+    const last = (type = 11) => Math.max(0, ...storeOf(type).keys());
     const client: WsfeClient = {
       env: "HOMOLOGACION",
-      async lastAuthorized() {
-        return last();
+      async lastAuthorized(_cuit, _pv, type) {
+        return last(type);
       },
       async requestCae(_cuit, req) {
         fake.calls += 1;
@@ -2223,14 +2289,14 @@ async function main() {
         if (fake.delayMs) await new Promise((r) => setTimeout(r, fake.delayMs));
         if (fake.lose === "antes") throw new ArcaError("ARCA no respondió (simulado).", "TECNICO", "red");
         if (fake.reject) return { result: "R", errors: [fake.reject], observations: [] };
-        if (req.number !== last() + 1) return { result: "R", errors: [{ code: "10016", msg: "El numero no se corresponde con el proximo a autorizar" }], observations: [] };
+        if (req.number !== last(req.cbteType) + 1) return { result: "R", errors: [{ code: "10016", msg: "El numero no se corresponde con el proximo a autorizar" }], observations: [] };
         const stored = { number: req.number, cae: `7${String(req.number).padStart(13, "0")}`, due: addDaysYmd(req.date, 10), totalCents: req.totalCents, docNumber: req.docNumber, date: req.date };
-        fake.store.set(req.number, stored);
+        storeOf(req.cbteType).set(req.number, stored);
         if (fake.lose === "despues") throw new ArcaError("Se cortó la conexión (simulado).", "TECNICO", "red");
         return { result: "A", cae: stored.cae, caeDueDate: stored.due, observations: [] };
       },
-      async consult(_cuit, _pv, _type, number) {
-        const s = fake.store.get(number);
+      async consult(_cuit, _pv, type, number) {
+        const s = storeOf(type).get(number);
         return s ? { number, cae: s.cae, caeDueDate: s.due, totalCents: s.totalCents, docNumber: s.docNumber, date: s.date, result: "A" } : null;
       },
     };
@@ -2254,6 +2320,7 @@ async function main() {
     let keySeq = 0;
     const emit = (id: string) => emitInvoice(anaUser, id, `wsfe-prueba-${keySeq++}-${Date.now()}`, false);
     setWsfeForTests({ client, pointOfSale: 3, cuits: [anaTp.cuit], concept: 2 });
+    let keptAuthorized = "";
     try {
       await check("W1. factura C autorizada en homologación: CAE, vencimiento, punto de venta y número guardados; PDF con el CAE", async () => {
         const id = await draftFor("12500,50");
@@ -2359,9 +2426,39 @@ async function main() {
         assert.equal(fake.requests.at(-1)!.docType, 99);
         assert.equal(fake.requests.at(-1)!.receiverVatCondition, 5);
       });
+      await check("W7. nota de crédito de una factura con CAE: se pide a ARCA (tipo 13) con la factura asociada y numeración propia", async () => {
+        const id = await draftFor("8000");
+        assert.ok((await emit(id)).ok);
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        const r = await createCreditNote(anaUser, id, "Se facturó dos veces", `wsfe-nc-${Date.now()}`);
+        assert.ok(r.ok, r.message);
+        assert.match(r.message, /Nota de crédito NC C 00003-00000001 autorizada por ARCA en homologación/);
+        const req = fake.requests.at(-1)!;
+        assert.equal(req.cbteType, 13);
+        assert.equal(req.totalCents, inv.amountCents);
+        assert.deepEqual(req.associated, { type: 11, pointOfSale: 3, number: inv.number, cuit: anaTp.cuit, date: inv.issueDate });
+        const xml = caeRequestXml(req);
+        assert.match(xml, /<ar:CbtesAsoc><ar:CbteAsoc><ar:Tipo>11<\/ar:Tipo><ar:PtoVta>3<\/ar:PtoVta><ar:Nro>\d+<\/ar:Nro><ar:Cuit>\d{11}<\/ar:Cuit><ar:CbteFch>\d{8}<\/ar:CbteFch><\/ar:CbteAsoc><\/ar:CbtesAsoc>/);
+        assert.ok(xml.indexOf("<ar:CondicionIVAReceptorId>") < xml.indexOf("<ar:CbtesAsoc>"));
+        const nc = await prisma.invoice.findFirstOrThrow({ where: { creditForId: id } });
+        assert.equal(nc.status, "AUTORIZADO");
+        assert.equal(nc.invoiceType, "NC");
+        // La factura sigue con su número; la próxima factura sigue su propia secuencia.
+        const nextNumber = String(inv.number! + 1).padStart(8, "0");
+        assert.match((await emit(await draftFor("100"))).message, new RegExp(`Factura C 00003-${nextNumber} autorizada`));
+        // Una factura de ARCA guardada para probar la nota de crédito sin conexión.
+        keptAuthorized = await draftFor("900");
+        assert.ok((await emit(keptAuthorized)).ok);
+      });
     } finally {
       setWsfeForTests(undefined);
     }
+    await check("W8. sin conexión con ARCA no se emite la nota de crédito de una factura con CAE (no se simula)", async () => {
+      const r = await createCreditNote(anaUser, keptAuthorized, "Importe equivocado", `wsfe-nc-sin-${Date.now()}`);
+      assert.equal(r.ok, false);
+      assert.match(r.message, /conexión con ARCA no está activa/);
+      assert.equal(await prisma.invoice.count({ where: { creditForId: keptAuthorized } }), 0);
+    });
   }
 
   console.log("ARCA: consulta al padrón en el alta y ficha compartida (padrón simulado: no habla con ARCA)");

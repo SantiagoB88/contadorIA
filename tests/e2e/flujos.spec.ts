@@ -169,6 +169,20 @@ test.describe("facturador", () => {
     expect(res.status()).toBe(200);
     expect((await res.body()).subarray(0, 5).toString()).toBe("%PDF-");
 
+    // Anular con nota de crédito: pide motivo y confirmación, y quedan enlazadas.
+    const invoiceUrl = page.url();
+    await page.getByText("Anular con nota de crédito").click();
+    await page.getByLabel("Motivo").fill("Importe equivocado (E2E)");
+    await page.getByLabel(/no se puede deshacer/).check();
+    await page.getByRole("button", { name: "Emitir nota de crédito" }).click();
+    await expect(page.getByRole("heading", { name: /Nota de crédito NC C 00001-\d{8}/ })).toBeVisible();
+    await expect(page.getByText("Motivo: Importe equivocado (E2E)")).toBeVisible();
+    const ncPdf = await page.request.get(`${page.url().replace(/\?.*$/, "")}/pdf`);
+    expect(ncPdf.status()).toBe(200);
+    await page.goto(invoiceUrl);
+    await expect(page.getByText("Factura anulada")).toBeVisible();
+    await expect(page.getByText("Anular con nota de crédito")).toHaveCount(0);
+
     await page.goto("/facturas");
     await expect(page.getByText(concept).first()).toBeAttached();
     await expectNoErrors(page, errors, "facturador");

@@ -1,4 +1,5 @@
 import { requireModule } from "@/lib/plan-guard";
+import { signedInvoiceCents } from "@/modules/billing/kinds";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { COUNTED_INVOICE_STATUSES, ROLES, SOURCE_LABEL, STATUS_LABEL } from "@/lib/constants";
@@ -58,7 +59,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
 
   const [invoices, coverage] = await Promise.all([getInvoices(taxpayer.id, from, to), rangeCoverage(taxpayer, from, to)]);
   const counted = invoices.filter((i) => COUNTED_INVOICE_STATUSES.includes(i.status));
-  const total = counted.reduce((acc, i) => acc + i.amountCents, 0n);
+  const total = counted.reduce((acc, i) => acc + signedInvoiceCents(i), 0n);
 
   return (
     <div className="space-y-6">
@@ -120,7 +121,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
                 <li key={inv.id} className={`space-y-1 px-4 py-3 text-sm ${isCounted ? "" : "text-slate-500"}`}>
                   <div className="flex items-start justify-between gap-3">
                     <p className="min-w-0 font-medium">{inv.recipientName}</p>
-                    <p className={`tabular shrink-0 font-semibold ${isCounted ? "" : "line-through"}`}>{formatARS(inv.amountCents)}</p>
+                    <p className={`tabular shrink-0 font-semibold ${isCounted ? "" : "line-through"}`}>{formatARS(signedInvoiceCents(inv))}</p>
                   </div>
                   <p className="text-slate-600">{inv.description}</p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -163,7 +164,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
                       </td>
                       <td className="px-4 py-3 text-slate-600">{SOURCE_LABEL[inv.source] ?? inv.source}</td>
                       <td className={`tabular whitespace-nowrap px-4 py-3 text-right ${isCounted ? "" : "line-through"}`}>
-                        {formatARS(inv.amountCents)}
+                        {formatARS(signedInvoiceCents(inv))}
                       </td>
                     </tr>
                   );

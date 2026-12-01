@@ -7,9 +7,11 @@ import { APP_MODE, DOC_TYPE_LABEL, INVOICE_SOURCE, INVOICE_STATUS, TAX_CONDITION
 import { formatCuit } from "@/lib/cuit";
 import { formatDateAR, formatDateTimeAR } from "@/lib/dates";
 import { formatARS, formatQuantity } from "@/lib/money";
-import { formatInvoiceNumber, getAuthorizedInvoice } from "@/modules/billing/service";
+import { creditNoteProblem, formatInvoiceNumber, getAuthorizedInvoice, getCreditNoteFor } from "@/modules/billing/service";
+import { invoiceKindLabel, isCreditNote } from "@/modules/billing/kinds";
+import { prisma } from "@/lib/db";
 import { InvoiceStatusBadge } from "@/components/billing/InvoiceStatusBadge";
-import { DeleteDraftButton, DuplicateButton, EmitPanel, VerifyArcaButton } from "@/components/billing/InvoiceActions";
+import { CreditNotePanel, DeleteDraftButton, DuplicateButton, EmitPanel, VerifyArcaButton } from "@/components/billing/InvoiceActions";
 import { Card, Notice, PageHeader } from "@/components/ui";
 
 export const metadata = { title: "Factura · ContadorIA" };
@@ -23,6 +25,15 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
   if (!invoice || invoice.source !== INVOICE_SOURCE.FACTURADOR) notFound();
 
   const isDraft = invoice.status === INVOICE_STATUS.BORRADOR;
+  const creditNote = isCreditNote(invoice);
+  const kind = invoiceKindLabel(invoice);
+  // Nota de crédito ↔ factura: se muestran enlazadas.
+  const [original, credit] = await Promise.all([
+    creditNote && invoice.creditForId ? prisma.invoice.findFirst({ where: { id: invoice.creditForId, studyId: invoice.studyId } }) : null,
+    creditNote ? null : getCreditNoteFor(invoice.id),
+  ]);
+  const creditDone = !!credit && ([INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO] as string[]).includes(credit.status);
+  const canCredit = !creditNote && !creditDone && creditNoteProblem(invoice) === null;
   const number = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
   const docText =
     invoice.recipientDocType === "CUIT" && invoice.recipientDocNumber
@@ -40,16 +51,43 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
       </div>
 
       <PageHeader
-        title={isDraft ? "Revisá la factura" : `Factura ${number}`}
+        title={isDraft ? (creditNote ? "Nota de crédito sin emitir" : "Revisá la factura") : `${creditNote ? "Nota de crédito" : "Factura"} ${number}`}
         subtitle={`Emisor: ${invoice.taxpayer.name} · CUIT ${formatCuit(invoice.taxpayer.cuit)}`}
       >
         <InvoiceStatusBadge status={invoice.status} />
       </PageHeader>
 
+      {creditNote && original && (
+        <Notice tone="info" title="Nota de crédito">
+          Anula la factura{" "}
+          <Link href={`/facturas/${original.id}`} className="font-medium text-brand-700 hover:underline">
+            {formatInvoiceNumber(original.invoiceType, original.pointOfSale, original.number)}
+          </Link>{" "}
+          del {formatDateAR(original.issueDate)} por el total. Resta en los ingresos.
+          {invoice.creditReason && <span className="mt-1 block">Motivo: {invoice.creditReason}</span>}
+        </Notice>
+      )}
+      {creditDone && credit && (
+        <Notice tone="warning" title="Factura anulada">
+          Se anuló con la nota de crédito{" "}
+          <Link href={`/facturas/${credit.id}`} className="font-medium text-brand-700 hover:underline">
+            {formatInvoiceNumber(credit.invoiceType, credit.pointOfSale, credit.number)}
+          </Link>{" "}
+          del {formatDateAR(credit.issueDate)}.{credit.creditReason ? ` Motivo: ${credit.creditReason}` : ""}
+        </Notice>
+      )}
+      {credit && !creditDone && credit.status !== INVOICE_STATUS.BORRADOR && credit.status !== INVOICE_STATUS.RECHAZADO && (
+        <Notice tone="info" title="Nota de crédito en curso">
+          Hay una nota de crédito para esta factura que todavía no terminó.{" "}
+          <Link href={`/facturas/${credit.id}`} className="font-medium text-brand-700 hover:underline">
+            Ver la nota de crédito
+          </Link>
+        </Notice>
+      )}
       {invoice.status === INVOICE_STATUS.SIMULADO && (
         <Notice tone="warning" title="Emitida en simulación">
-          Esta factura <strong>no tiene validez fiscal</strong>: no se envió a ARCA y no tiene CAE. Suma solo en los
-          indicadores de la demo.
+          {creditNote ? "Esta nota de crédito" : "Esta factura"} <strong>no tiene validez fiscal</strong>: no se envió a ARCA y no tiene CAE.{" "}
+          {creditDone ? "Con la nota de crédito ya no suma en los indicadores de la demo." : `${creditNote ? "Resta" : "Suma"} solo en los indicadores de la demo.`}
         </Notice>
       )}
       {invoice.status === INVOICE_STATUS.RECHAZADO && (
@@ -83,7 +121,7 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
         <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-slate-500">Tipo</dt>
-            <dd className="font-medium text-navy">Factura C</dd>
+            <dd className="font-medium text-navy">{kind}</dd>
           </div>
           <div>
             <dt className="text-slate-500">Número</dt>
@@ -142,7 +180,18 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
         </div>
       </Card>
 
-      {isDraft && (
+      {isDraft && creditNote && (
+        <Card>
+          <h2 className="font-semibold text-navy">Emitir la nota de crédito</h2>
+          <p className="mt-1 mb-4 text-sm text-slate-600">
+            {invoice.rejectionReason ? `El intento anterior fue rechazado: ${invoice.rejectionReason} ` : ""}
+            Copia la factura que anula y no se edita.
+          </p>
+          <EmitPanel invoiceId={invoice.id} idempotencyKey={randomUUID()} isDemo={false} />
+        </Card>
+      )}
+
+      {isDraft && !creditNote && (
         <Card>
           <h2 className="font-semibold text-navy">Confirmar</h2>
           <p className="mt-1 mb-4 text-sm text-slate-600">
@@ -180,8 +229,12 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
               Descargar PDF (sin validez fiscal)
             </a>
           )}
-          <DuplicateButton invoiceId={invoice.id} />
+          {!creditNote && <DuplicateButton invoiceId={invoice.id} />}
         </div>
+      )}
+
+      {canCredit && (
+        <CreditNotePanel invoiceId={invoice.id} idempotencyKey={randomUUID()} withArca={invoice.status === INVOICE_STATUS.AUTORIZADO} />
       )}
     </div>
   );

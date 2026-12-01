@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { contactCard } from "@/lib/whatsapp-contact";
 import { prisma } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth";
 import { buttonsMessage, choicesOf, listMessage, textMessage, type BotMessage, type Choice } from "./ui";
@@ -70,6 +71,19 @@ export class Ctx {
   /** Mensaje de texto (sin opciones). */
   say(text: string) {
     this.out.push(textMessage(text));
+  }
+
+  /** Tarjeta para agendar el número del bot como "ContadorIA" (solo si hay número público configurado). */
+  contactCard() {
+    const card = contactCard();
+    if (!card) return;
+    this.out.push({
+      kind: "contact",
+      text: `Guardá este número como *${card.name}* (${card.phoneDisplay}) para encontrarnos rápido.`,
+      name: card.name,
+      phoneDigits: card.phoneDigits,
+      ...(card.url ? { url: card.url } : {}),
+    });
   }
 
   private register(opts: Opt[]): Choice[] {
