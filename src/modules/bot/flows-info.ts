@@ -1,7 +1,7 @@
 import { formatARS, parseAmountToCents } from "@/lib/money";
 import { isCreditNote, signedInvoiceCents } from "@/modules/billing/kinds";
 import { formatDateAR, formatDateTimeAR, todayAR } from "@/lib/dates";
-import { COUNTED_INVOICE_STATUSES, DOC_CATEGORY_LABEL } from "@/lib/constants";
+import { DOC_CATEGORY_LABEL, isCountedInvoice } from "@/lib/constants";
 import { computeMargin, getDashboardData, getInvoices, resolveCutDate, type MarginInfo } from "@/modules/dashboard/metrics";
 import { debtStateText, getDebtSummary } from "@/modules/fiscal/obligations";
 import { formatBytes, getAuthorizedDocument, listDocuments } from "@/modules/documents/service";
@@ -140,7 +140,7 @@ on(
     if (!tp) return;
     const [from, to] = (v ?? "").split("|");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "")) return showMenu(ctx);
-    const rows = (await getInvoices(tp.id, from, to)).filter((i) => COUNTED_INVOICE_STATUSES.includes(i.status));
+    const rows = (await getInvoices(tp.id, from, to)).filter((i) => isCountedInvoice(i));
     const shown = rows.slice(0, 8);
     ctx.say(
       rows.length === 0

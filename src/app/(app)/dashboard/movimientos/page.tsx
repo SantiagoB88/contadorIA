@@ -2,7 +2,7 @@ import { requireModule } from "@/lib/plan-guard";
 import { signedInvoiceCents } from "@/modules/billing/kinds";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { COUNTED_INVOICE_STATUSES, ROLES, SOURCE_LABEL, STATUS_LABEL } from "@/lib/constants";
+import { isCountedInvoice, ROLES, SOURCE_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { formatARS } from "@/lib/money";
 import { formatDateAR, isValidYmd, todayAR } from "@/lib/dates";
 import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
@@ -58,7 +58,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
   if (swapped) [from, to] = [to, from];
 
   const [invoices, coverage] = await Promise.all([getInvoices(taxpayer.id, from, to), rangeCoverage(taxpayer, from, to)]);
-  const counted = invoices.filter((i) => COUNTED_INVOICE_STATUSES.includes(i.status));
+  const counted = invoices.filter((i) => isCountedInvoice(i));
   const total = counted.reduce((acc, i) => acc + signedInvoiceCents(i), 0n);
 
   return (
@@ -116,7 +116,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
         <Card className="p-0">
           <ul className="divide-y divide-slate-100 sm:hidden">
             {invoices.map((inv) => {
-              const isCounted = COUNTED_INVOICE_STATUSES.includes(inv.status);
+              const isCounted = isCountedInvoice(inv);
               return (
                 <li key={inv.id} className={`space-y-1 px-4 py-3 text-sm ${isCounted ? "" : "text-slate-500"}`}>
                   <div className="flex items-start justify-between gap-3">
@@ -153,7 +153,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {invoices.map((inv) => {
-                  const isCounted = COUNTED_INVOICE_STATUSES.includes(inv.status);
+                  const isCounted = isCountedInvoice(inv);
                   return (
                     <tr key={inv.id} className={isCounted ? "" : "text-slate-500"}>
                       <td className="tabular whitespace-nowrap px-4 py-3">{formatDateAR(inv.issueDate)}</td>

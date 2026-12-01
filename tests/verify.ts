@@ -46,7 +46,7 @@ import { signedInvoiceCents } from "@/modules/billing/kinds";
 import { createCreditNote, verifyInvoice } from "@/modules/billing/service";
 import { caeRequestXml, type CaeRequest, type WsfeClient } from "@/providers/arca/wsfe";
 import { setWsfeForTests } from "@/providers/arca/wsfe-setup";
-import { COUNTED_INVOICE_STATUSES } from "@/lib/constants";
+import { COUNTED_INVOICE_STATUSES, isCountedInvoice } from "@/lib/constants";
 import { computeMargin, coverageFor, getInvoices, suggestCategory, type PeriodMetric, type ScaleInfo } from "@/modules/dashboard/metrics";
 import { createScaleVersion, findScaleForDate, listScales, type ScaleInput } from "@/modules/fiscal/scales";
 import { getCategoryAt, setCategory } from "@/modules/fiscal/category";
@@ -763,7 +763,7 @@ async function main() {
     await check(`cada total del tablero coincide con sus movimientos (${tp.name})`, async () => {
       const data = await getDashboardData(tp, today);
       for (const period of data.periods) {
-        const rows = (await getInvoices(tp.id, period.from, period.to)).filter((i) => COUNTED_INVOICE_STATUSES.includes(i.status));
+        const rows = (await getInvoices(tp.id, period.from, period.to)).filter((i) => isCountedInvoice(i));
         assert.equal(period.totalCents, rows.reduce((a, i) => a + signedInvoiceCents(i), 0n), period.key);
         assert.equal(period.invoiceCount, rows.length, period.key);
       }
@@ -2453,6 +2453,27 @@ async function main() {
         assert.ok(hasChoice(ANA_WA, "Reenviar PDF"));
         assert.equal(fake.requests.at(-1)!.docType, 99);
         assert.equal(fake.requests.at(-1)!.receiverVatCondition, 5);
+      });
+      await check("W10. solo suman las facturas autorizadas en PRODUCCIÓN (según su registro); las de homologación nunca", async () => {
+        const monthly = async () => (await getDashboardData(anaTp, todayAR())).periods.find((p) => p.key === "mensual")!.totalCents ?? 0n;
+        const id = await draftFor("4321");
+        const before = await monthly();
+        assert.ok((await emit(id)).ok);
+        assert.equal(await monthly(), before, "homologación no suma");
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        assert.equal(isCountedInvoice(inv), false);
+        // La misma factura, si hubiera sido autorizada en producción, suma (tablero, movimientos y bot usan el mismo criterio).
+        await prisma.invoice.update({ where: { id }, data: { arcaEnv: "PRODUCCION" } });
+        try {
+          assert.equal(isCountedInvoice({ ...inv, arcaEnv: "PRODUCCION" }), true);
+          assert.equal(await monthly(), before + inv.amountCents);
+          const rows = (await getInvoices(anaTp.id, inv.issueDate, inv.issueDate)).filter((i) => isCountedInvoice(i));
+          assert.ok(rows.some((r) => r.id === id));
+        } finally {
+          await prisma.invoice.update({ where: { id }, data: { arcaEnv: "HOMOLOGACION" } });
+        }
+        assert.equal(isCountedInvoice({ status: "BORRADOR", arcaEnv: "PRODUCCION" }), false);
+        assert.equal(isCountedInvoice({ status: "RECHAZADO", arcaEnv: "PRODUCCION" }), false);
       });
       await check("W9. PDF adjunto por WhatsApp: se arma desde lo guardado, reenviarlo no pide otro CAE y si falla se avisa con el enlace", async () => {
         const docs: { fileName: string; mimeType: string; bytes: Uint8Array; caption?: string }[] = [];

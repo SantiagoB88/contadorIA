@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { signedInvoiceCents } from "@/modules/billing/kinds";
-import { APP_MODE, COUNTED_INVOICE_STATUSES } from "@/lib/constants";
+import { APP_MODE, COUNTED_INVOICE_WHERE } from "@/lib/constants";
 import { percentTenths } from "@/lib/money";
 import {
   addMonths,
@@ -159,7 +159,7 @@ export async function getDashboardData(taxpayer: TaxpayerInput, cutDate: string)
       where: {
         taxpayerId: taxpayer.id,
         environment: APP_MODE,
-        status: { in: COUNTED_INVOICE_STATUSES },
+        ...COUNTED_INVOICE_WHERE,
         issueDate: { gte: ranges.movil12.from, lte: cutDate },
       },
       select: { issueDate: true, amountCents: true, invoiceType: true },

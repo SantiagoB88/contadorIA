@@ -68,6 +68,18 @@ export const IS_DEMO = APP_MODE === "DEMO";
 // suman solo en la demo: con personas reales no son ingresos. Las consultas siempre filtran por ambiente.
 export const COUNTED_INVOICE_STATUSES: string[] = IS_DEMO ? [INVOICE_STATUS.VERIFICADO, INVOICE_STATUS.SIMULADO] : [INVOICE_STATUS.VERIFICADO];
 
+// Una factura autorizada por ARCA suma solo si se autorizó en PRODUCCIÓN (lo dice su propio registro, no la
+// configuración actual): las de homologación son pruebas y nunca suman, aunque la app pase después a producción.
+const PRODUCTION_AUTHORIZED = { status: INVOICE_STATUS.AUTORIZADO, arcaEnv: "PRODUCCION" };
+
+/** Filtro de Prisma para las facturas que suman como ingreso. */
+export const COUNTED_INVOICE_WHERE = { OR: [{ status: { in: COUNTED_INVOICE_STATUSES } }, PRODUCTION_AUTHORIZED] };
+
+/** ¿Esta factura suma como ingreso? (mismo criterio que COUNTED_INVOICE_WHERE) */
+export function isCountedInvoice(inv: { status: string; arcaEnv?: string | null }): boolean {
+  return COUNTED_INVOICE_STATUSES.includes(inv.status) || (inv.status === PRODUCTION_AUTHORIZED.status && inv.arcaEnv === PRODUCTION_AUTHORIZED.arcaEnv);
+}
+
 /** Aviso único de la facturación mientras no haya conexión con ARCA (web y bot dicen lo mismo). */
 export const BILLING_SIMULATED_NOTICE =
   "La facturación todavía no está conectada con ARCA: los comprobantes se emiten en forma simulada, sin CAE y sin validez fiscal.";

@@ -8,7 +8,7 @@
 - [x] Facturador demo con idempotencia y PDF sin validez fiscal
 - [x] Facturador: nota de crédito C por el total (simulada o con CAE) y umbral de identificación del consumidor final
 - [ ] Facturador: nota de crédito parcial, emitirla desde el bot, editar/eliminar receptores guardados, otros puntos de venta
-- [ ] Facturas autorizadas por ARCA en producción: decidir si suman solas como ingresos (hoy solo suman los comprobantes que carga el estudio)
+- [x] Facturas autorizadas por ARCA en producción suman como ingresos (las de homologación no)
 - [ ] WhatsApp: número propio con nombre visible "ContadorIA" y verificación de la empresa en Meta (trámite del estudio)
 - [x] Escalas versionadas editables, historial de categoría, deudas y vencimientos
 - [x] Deudas: que el cliente pueda informar un pago con un comprobante adjunto
@@ -72,6 +72,7 @@
 ## Deuda técnica conocida
 
 - Error de hidratación de React #418 intermitente en Mi resumen → movimientos (cliente, escritorio) en el e2e visual del 01/12/2026: pasó al repetir. Revisar fechas u horas que se formatean distinto en el servidor y en el navegador.
+- Prueba M10 (pedido de ayuda con dos clics a la vez) falló una vez el 01/12/2026 creando dos solicitudes; pasó al repetir. Revisar el bloqueo de `requestHelp` con SQLite.
 
 - El límite de intentos (login, registro, recuperación) vive en memoria: se reinicia al reiniciar el servidor y no sirve con varias instancias.
 - `npm audit` reporta vulnerabilidades en herramientas de build (postcss interno de Next 15, deepmerge-ts de Prisma CLI). Se resuelven con Next 16 / Prisma 7, que son cambios mayores: evaluar antes de publicar.

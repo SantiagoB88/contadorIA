@@ -98,7 +98,11 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
       {invoice.status === INVOICE_STATUS.AUTORIZADO && (
         <Notice tone={invoice.arcaEnv === "PRODUCCION" ? "info" : "warning"} title={invoice.arcaEnv === "PRODUCCION" ? "Autorizada por ARCA" : "Autorizada en homologación (prueba de ARCA)"}>
           CAE <strong>{invoice.cae}</strong> · vence el {invoice.caeDueDate ? formatDateAR(invoice.caeDueDate) : "—"} · punto de venta {invoice.pointOfSale} · número {invoice.number}.
-          {invoice.arcaEnv !== "PRODUCCION" && " Es una emisión de prueba en el ambiente de homologación: no tiene validez fiscal ni suma en tus ingresos."}
+          {invoice.arcaEnv !== "PRODUCCION"
+            ? " Es una emisión de prueba en el ambiente de homologación: no tiene validez fiscal ni suma en tus ingresos."
+            : isCreditNote(invoice)
+              ? " Resta en tus ingresos."
+              : " Suma en tus ingresos."}
           {invoice.arcaObservations && <span className="mt-1 block text-xs">Observaciones de ARCA: {invoice.arcaObservations}</span>}
         </Notice>
       )}
