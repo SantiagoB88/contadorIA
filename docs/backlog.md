@@ -71,6 +71,8 @@
 
 ## Deuda técnica conocida
 
+- Error de hidratación de React #418 intermitente en Mi resumen → movimientos (cliente, escritorio) en el e2e visual del 01/12/2026: pasó al repetir. Revisar fechas u horas que se formatean distinto en el servidor y en el navegador.
+
 - El límite de intentos (login, registro, recuperación) vive en memoria: se reinicia al reiniciar el servidor y no sirve con varias instancias.
 - `npm audit` reporta vulnerabilidades en herramientas de build (postcss interno de Next 15, deepmerge-ts de Prisma CLI). Se resuelven con Next 16 / Prisma 7, que son cambios mayores: evaluar antes de publicar.
 - No hay ESLint configurado (el build lo omite; los tipos se chequean con `npm run typecheck`).
