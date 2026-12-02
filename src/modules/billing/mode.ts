@@ -1,3 +1,5 @@
+import { prisma } from "@/lib/db";
+import { INVOICE_STATUS, MONOTRIBUTO_INVOICE_TYPE } from "@/lib/constants";
 import { wsfeFor } from "@/providers/arca/wsfe-setup";
 
 // Cómo se emite hoy para un CUIT: la misma decisión que toma emitInvoice al confirmar (wsfeFor). Las pantallas usan
@@ -35,3 +37,26 @@ export const BILLING_MODE_NOTICE: Record<BillingMode, Notice> = {
       "La emisión es simulada: se asigna un número interno y queda en el historial, pero no se envía nada a ARCA (sin CAE y sin validez fiscal).",
   },
 };
+
+/**
+ * Fecha mínima que acepta ARCA para la próxima factura de este emisor: la de la última autorizada en el mismo ambiente,
+ * punto de venta y tipo (según lo guardado en la base). null si factura simulado o todavía no hay ninguna.
+ * Sirve para avisar en pantalla; al emitir se vuelve a controlar contra ARCA (arca-emit.ts).
+ */
+export async function arcaMinDate(taxpayerId: string, cuit: string): Promise<{ date: string; number: number } | null> {
+  const setup = wsfeFor(cuit);
+  if (!setup) return null;
+  const last = await prisma.invoice.findFirst({
+    where: { taxpayerId, status: INVOICE_STATUS.AUTORIZADO, arcaEnv: setup.client.env, pointOfSale: setup.pointOfSale, invoiceType: MONOTRIBUTO_INVOICE_TYPE, number: { not: null } },
+    orderBy: { number: "desc" },
+    select: { issueDate: true, number: true },
+  });
+  return last && last.number ? { date: last.issueDate, number: last.number } : null;
+}
+
+/** Texto para el campo de fecha cuando ARCA pone un piso. */
+export function arcaMinDateHint(min: { date: string; number: number } | null): string | undefined {
+  if (!min) return undefined;
+  const [y, m, d] = min.date.split("-");
+  return `No puede ser anterior al ${d}/${m}/${y}: es la fecha de tu última factura autorizada por ARCA (N° ${min.number}) y ARCA exige que vayan en orden.`;
+}

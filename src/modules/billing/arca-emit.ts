@@ -92,6 +92,18 @@ export async function emitWithArca(inv: FullInvoice, setup: WsfeSetup, actorId: 
       } catch (err) {
         return backToDraft(`No se pudo consultar ARCA (no se pidió el CAE): ${err instanceof Error ? err.message : "error"}. Podés reintentar.`);
       }
+      // ARCA rechaza (error 10016) un comprobante con fecha anterior al último autorizado en ese punto de venta y tipo.
+      // Se avisa antes de pedir el CAE, con la fecha mínima. Si la consulta falla, se sigue: ARCA lo valida igual.
+      if (last > 0) {
+        const previous = await setup.client.consult(cuit, setup.pointOfSale, cbteType, last).catch(() => null);
+        if (previous?.date && inv.issueDate < previous.date) {
+          return backToDraft(
+            `La fecha (${formatDateAR(inv.issueDate)}) es anterior a la de la última ${kind} autorizada en el punto de venta ${setup.pointOfSale} ` +
+              `(N° ${last}, del ${formatDateAR(previous.date)}), y ARCA no la acepta. Editá el borrador con una fecha desde el ` +
+              `${formatDateAR(previous.date)} y volvé a emitir. No se pidió el CAE.`,
+          );
+        }
+      }
       const number = last + 1;
       const request = caeRequest(inv, setup, number, associated);
       // El período de servicios queda guardado tal como se informó a ARCA (va impreso en el PDF).

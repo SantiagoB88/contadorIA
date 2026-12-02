@@ -1,5 +1,14 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Fecha mínima de ARCA antes de emitir ✅ (02/12/2026, rama `feat/piloto-vps`)
+
+Caso real: la Factura C a ALIANCERS (fecha 01/12) fue rechazada por ARCA con el error 10016 porque la última autorizada en el punto de venta 1 (N° 1) es del 02/12. Verificado en el VPS con FECompUltimoAutorizado (último = 1) y FECompConsultar (2 y 3 no existen): no tiene CAE ni hay duplicado.
+
+- **Al emitir** (`arca-emit.ts`): si ya hay autorizadas, se consulta en ARCA la fecha de la última; si la del borrador es anterior, no se pide el CAE, vuelve a borrador y dice desde qué fecha se puede (web y bot). Si esa consulta falla, se sigue y valida ARCA.
+- **En pantalla** (`arcaMinDate`, según lo guardado): el campo de fecha de Nueva factura / Editar no deja elegir antes de la última autorizada y explica por qué; la revisión del borrador avisa en rojo "ARCA no va a aceptar esta fecha".
+- Prueba nueva W1b (doble de ARCA): con fecha de ayer no llega a ARCA y queda en borrador sin número ni CAE.
+- **Probado:** typecheck; `npm run verify` 170 OK + ARCA 10 OK; `next build` OK; navegador sobre la versión compilada 29 OK + 1 omitida. No probado contra ARCA real (se probó con el doble).
+
 ## Avisos de facturación según el modo real ✅ (02/12/2026, rama `feat/piloto-vps`)
 
 En producción, Facturas y Nueva factura seguían diciendo "Facturación sin conexión con ARCA… simulada" aunque al confirmar se pedía el CAE a ARCA producción (el aviso era fijo). Ahora salen de `billingModeFor(cuit)` (`src/modules/billing/mode.ts`), que usa la misma decisión que la emisión (`wsfeFor`): producción, homologación o simulada.

@@ -38,6 +38,7 @@ export function InvoiceForm({
   invoiceId,
   today,
   minDate,
+  dateHint,
   padronAvailable = false,
 }: {
   taxpayerId: string;
@@ -46,6 +47,8 @@ export function InvoiceForm({
   invoiceId?: string;
   today: string;
   minDate: string;
+  /** Por qué hay una fecha mínima (por ejemplo, ARCA exige el orden de las facturas). */
+  dateHint?: string;
   padronAvailable?: boolean;
 }) {
   const [state, action] = useActionForm<DraftFormState>(saveDraftAction, {});
@@ -255,8 +258,14 @@ export function InvoiceForm({
             max={today}
             defaultValue={v.issueDate || today}
             aria-invalid={!!e.issueDate}
+            aria-describedby={dateHint ? "issueDate-hint" : undefined}
             className={inputClass}
           />
+          {dateHint && (
+            <p id="issueDate-hint" className="mt-1 text-xs text-slate-600">
+              {dateHint}
+            </p>
+          )}
           <FieldError id="issueDate-error" message={e.issueDate} />
         </div>
 

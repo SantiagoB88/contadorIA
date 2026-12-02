@@ -13,7 +13,7 @@ import { prisma } from "@/lib/db";
 import { InvoiceStatusBadge } from "@/components/billing/InvoiceStatusBadge";
 import { CreditNotePanel, DeleteDraftButton, DuplicateButton, EmitPanel, VerifyArcaButton } from "@/components/billing/InvoiceActions";
 import { Card, Notice, PageHeader } from "@/components/ui";
-import { BILLING_MODE_NOTICE, billingModeFor } from "@/modules/billing/mode";
+import { BILLING_MODE_NOTICE, arcaMinDate, billingModeFor } from "@/modules/billing/mode";
 
 export const metadata = { title: "Factura · ContadorIA" };
 
@@ -36,6 +36,8 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
   const creditDone = !!credit && ([INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO] as string[]).includes(credit.status);
   const canCredit = !creditNote && !creditDone && creditNoteProblem(invoice) === null;
   const billing = billingModeFor(invoice.taxpayer.cuit);
+  const arcaMin = isDraft && !creditNote ? await arcaMinDate(invoice.taxpayerId, invoice.taxpayer.cuit) : null;
+  const dateTooEarly = !!arcaMin && invoice.issueDate < arcaMin.date;
   const number = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
   const docText =
     invoice.recipientDocType === "CUIT" && invoice.recipientDocNumber
@@ -193,6 +195,14 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
             {invoice.rejectionReason ? `El intento anterior fue rechazado: ${invoice.rejectionReason} ` : ""}
             Copia la factura que anula y no se edita.
           </p>
+          {dateTooEarly && arcaMin && (
+            <div className="mb-4">
+              <Notice tone="danger" title="ARCA no va a aceptar esta fecha">
+                La fecha del borrador ({formatDateAR(invoice.issueDate)}) es anterior a la de tu última factura autorizada (N°{" "}
+                {arcaMin.number}, del {formatDateAR(arcaMin.date)}). Editá el borrador con una fecha desde el {formatDateAR(arcaMin.date)}.
+              </Notice>
+            </div>
+          )}
           <EmitPanel invoiceId={invoice.id} idempotencyKey={randomUUID()} isDemo={false} />
         </Card>
       )}

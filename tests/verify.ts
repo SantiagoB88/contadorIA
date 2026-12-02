@@ -2371,6 +2371,33 @@ async function main() {
         // No cuenta como ingreso real (homologación).
         assert.ok(!COUNTED_INVOICE_STATUSES.includes("AUTORIZADO"));
       });
+      await check("W1b. fecha anterior a la última autorizada: no se pide el CAE, vuelve a borrador con la fecha mínima y la pantalla la avisa", async () => {
+        const { arcaMinDate } = await import("@/modules/billing/mode");
+        const min = await arcaMinDate(anaTp.id, anaTp.cuit);
+        assert.ok(min && min.date === todayAR(), JSON.stringify(min));
+        const d = await saveDraft(anaUser, anaTp.id, {
+          issueDate: addDaysYmd(todayAR(), -1),
+          recipientMode: "nuevo",
+          recipientId: "",
+          recipientName: "Cliente con fecha vieja SRL",
+          docType: "CUIT",
+          docNumber: validCuit("3070707070"),
+          taxCondition: "RESPONSABLE_INSCRIPTO",
+          saveRecipient: false,
+          items: [{ description: "Servicio", quantity: "1", unitPrice: "1500000" }],
+        });
+        assert.ok(d.ok && d.invoiceId, JSON.stringify(d));
+        const calls = fake.calls;
+        const r = await emit(d.invoiceId!);
+        assert.equal(r.ok, false);
+        assert.match(r.message, /anterior a la de la última factura autorizada.*No se pidió el CAE/s);
+        assert.equal(fake.calls, calls); // no llegó a ARCA
+        const back = await prisma.invoice.findUniqueOrThrow({ where: { id: d.invoiceId! } });
+        assert.equal(back.status, "BORRADOR");
+        assert.equal(back.number, null);
+        assert.equal(back.cae, null);
+        // Queda como borrador (no consume número): las pruebas siguientes esperan la numeración correlativa.
+      });
       await check("W2. rechazo de ARCA: queda rechazada con el motivo y el número no se consume", async () => {
         fake.reject = { code: "10015", msg: "Documento del receptor inválido (simulado)" };
         const id = await draftFor("1000");

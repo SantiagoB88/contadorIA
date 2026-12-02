@@ -8,6 +8,7 @@ import { formatQuantity } from "@/lib/money";
 import { getAuthorizedInvoice, listRecipients, MAX_DAYS_BACK, recipientLabel } from "@/modules/billing/service";
 import { InvoiceForm } from "@/components/billing/InvoiceForm";
 import { Card, PageHeader } from "@/components/ui";
+import { arcaMinDate, arcaMinDateHint } from "@/modules/billing/mode";
 
 export const metadata = { title: "Editar borrador · ContadorIA" };
 
@@ -28,7 +29,8 @@ export default async function EditarFacturaPage({ params }: { params: Promise<{ 
 
   const recipients = await listRecipients(invoice.taxpayerId);
   const today = todayAR();
-  const minDate = [addDaysYmd(today, -MAX_DAYS_BACK), invoice.taxpayer.startDate ?? ""].sort().at(-1)!;
+  const arcaMin = await arcaMinDate(invoice.taxpayerId, invoice.taxpayer.cuit);
+  const minDate = [addDaysYmd(today, -MAX_DAYS_BACK), invoice.taxpayer.startDate ?? "", arcaMin?.date ?? ""].sort().at(-1)!;
   const savedRecipient = invoice.recipientId && recipients.some((r) => r.id === invoice.recipientId);
 
   return (
@@ -64,6 +66,7 @@ export default async function EditarFacturaPage({ params }: { params: Promise<{ 
           }}
           today={today}
           minDate={minDate}
+          dateHint={arcaMinDateHint(arcaMin)}
         />
       </Card>
     </div>
