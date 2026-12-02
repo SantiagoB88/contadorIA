@@ -12,6 +12,8 @@ import { maskPhone } from "@/lib/phone";
 import { contactCard } from "@/lib/whatsapp-contact";
 import { getSetup, HELP_REASONS, SETUP_STATUS_LABEL, type SetupStatus } from "@/modules/profile/setup";
 import { HelpRequestForm } from "@/components/profile/HelpRequestForm";
+import { DeleteFiscalKeyForm, SaveFiscalKeyForm } from "@/components/fiscal/FiscalKeyForms";
+import { getVaultStatus } from "@/modules/fiscal/vault";
 
 export const metadata = { title: "Mi perfil · ContadorIA" };
 
@@ -35,6 +37,7 @@ const TABS = [
   { key: "datos", label: "Mis datos" },
   { key: "cuit", label: "Mis CUIT" },
   { key: "whatsapp", label: "WhatsApp" },
+  { key: "fiscal", label: "Clave fiscal" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -67,6 +70,10 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
 
   const setup = isClient ? await getSetup(user) : null;
   const card = contactCard();
+  const vaults =
+    isClient && tab === "fiscal"
+      ? await Promise.all(accesses.map(async (a) => ({ taxpayer: a.taxpayer, status: await getVaultStatus(user, a.taxpayer.id) })))
+      : [];
 
   return (
     <div className="space-y-6">
@@ -275,23 +282,61 @@ export default async function PerfilPage({ searchParams }: { searchParams: Promi
         </Card>
       )}
 
-      {tab === "datos" && (
-      <Card>
-        <h2 className="font-semibold text-navy">Clave fiscal</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          ContadorIA no te pide ni guarda tu clave fiscal: las consultas a ARCA se hacen con un certificado del sistema, sin tu clave.
-          {isClient && (
-            <>
-              {" "}
-              Tu situación en ARCA la ves en{" "}
-              <Link href="/dashboard/categoria" className="font-medium text-brand-700 hover:underline">
-                Categoría y límites
+      {isClient && tab === "fiscal" && (
+        <Card>
+          <h2 className="font-semibold text-navy">Clave fiscal</h2>
+          <div className="mt-1 space-y-2 text-sm text-slate-600">
+            <p>
+              Es opcional. Si querés que el estudio haga trámites en ARCA por vos, podés dejarla guardada acá. Se guarda cifrada:
+              nadie la puede leer en la base de datos, y vos no la volvés a ver (ya la sabés).
+            </p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>Solo la puede ver el estudio, volviendo a escribir su contraseña.</li>
+              <li>Cada vez que la ven queda registrado y te llega un correo.</li>
+              <li>La podés reemplazar o borrar cuando quieras. Si la cambiás en ARCA, actualizala acá.</li>
+              <li>Nunca la mandes por WhatsApp ni por mensaje: solo se carga en esta pantalla.</li>
+            </ul>
+          </div>
+          {accesses.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-600">
+              Primero asociá tu CUIT en{" "}
+              <Link href="/perfil?pestana=cuit" className="font-medium text-brand-700 hover:underline">
+                Mis CUIT
               </Link>
               .
-            </>
+            </p>
+          ) : (
+            <ul className="mt-4 space-y-4">
+              {vaults.map(({ taxpayer, status }) => (
+                <li key={taxpayer.id} className="rounded-lg border border-slate-200 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm">
+                      <span className="font-medium text-navy">{taxpayer.name}</span>{" "}
+                      <span className="text-slate-500">· CUIT {formatCuit(taxpayer.cuit)}</span>
+                    </p>
+                    <Badge tone={status?.saved ? "success" : "neutral"}>{status?.saved ? "Guardada (cifrada)" : "Sin guardar"}</Badge>
+                  </div>
+                  {!status?.enabled ? (
+                    <p className="mt-2 text-sm text-slate-600">El guardado de la clave fiscal todavía no está disponible.</p>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      {status.saved && status.savedAt && (
+                        <p className="text-sm text-slate-700">
+                          Guardada el {formatDateTimeAR(status.savedAt)}.{" "}
+                          {status.views.length === 0
+                            ? "El estudio todavía no la vio."
+                            : `Última vez que la vio el estudio: ${formatDateTimeAR(status.views[0].at)} (${status.views[0].by}).`}
+                        </p>
+                      )}
+                      <SaveFiscalKeyForm taxpayerId={taxpayer.id} saved={!!status.saved} />
+                      {status.saved && <DeleteFiscalKeyForm taxpayerId={taxpayer.id} />}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
-        </p>
-      </Card>
+        </Card>
       )}
     </div>
   );

@@ -369,4 +369,43 @@ test.describe("datos fiscales del estudio", () => {
     await expect(page.getByText("C desde el")).toBeVisible();
     await expectNoErrors(page, errors, "datos fiscales");
   });
+  test("clave fiscal: el cliente la guarda cifrada, el estudio la ve con su contraseña y el cliente la borra", async ({ page }) => {
+    const errors = trackErrors(page);
+    const secret = `E2E-Clave-${uid()}`;
+    await login(page, USERS.clienteA);
+    await page.goto("/perfil?pestana=fiscal");
+    const item = page.locator("li", { hasText: "Martín Gómez" });
+    await item.getByLabel(/Clave fiscal/).fill(secret);
+    await item.getByRole("button", { name: /Guardar clave cifrada|Reemplazar clave/ }).click();
+    await expect(item.getByText(/aceptar que el estudio la pueda ver/)).toBeVisible();
+    await item.getByRole("checkbox").check();
+    await item.getByRole("button", { name: /Guardar clave cifrada|Reemplazar clave/ }).click();
+    await expect(item.getByText(/Clave fiscal (guardada|reemplazada)/)).toBeVisible();
+    await expect(page.getByText(secret)).toHaveCount(0);
+    await expectNoErrors(page, errors, "clave fiscal (cliente)");
+
+    await switchTo(page, USERS.admin);
+    await page.goto("/admin");
+    await page.getByRole("row", { name: /Martín Gómez/ }).getByRole("link", { name: "Administrar" }).click();
+    await page.waitForURL(/\/admin\/contribuyentes\//, { waitUntil: "commit" });
+    const card = page.locator("#clave-fiscal");
+    await expect(card.getByText("Guardada (cifrada)")).toBeVisible();
+    await card.getByLabel("Tu contraseña de ContadorIA").fill("incorrecta");
+    await card.getByRole("button", { name: "Ver clave fiscal" }).click();
+    await expect(card.getByText("La contraseña no es correcta.")).toBeVisible();
+    await card.getByLabel("Tu contraseña de ContadorIA").fill("Demo1234!");
+    await card.getByRole("button", { name: "Ver clave fiscal" }).click();
+    await expect(card.getByTestId("clave-fiscal-visible")).toHaveText(secret);
+    await card.getByRole("button", { name: "Ocultar ahora" }).click();
+    await expect(card.getByTestId("clave-fiscal-visible")).toHaveCount(0);
+    await expectNoErrors(page, errors, "clave fiscal (estudio)");
+
+    await switchTo(page, USERS.clienteA);
+    await page.goto("/perfil?pestana=fiscal");
+    const again = page.locator("li", { hasText: "Martín Gómez" });
+    await expect(again.getByText(/Última vez que la vio el estudio/)).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await again.getByRole("button", { name: "Borrar la clave guardada" }).click();
+    await expect(page.locator("li", { hasText: "Martín Gómez" }).getByText("Sin guardar")).toBeVisible();
+  });
 });

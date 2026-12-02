@@ -1,5 +1,16 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Clave fiscal guardada y cifrada ✅ (02/12/2026, rama `feat/piloto-vps`)
+
+Pedido del usuario (se le recomendó la delegación en ARCA y prefirió tenerlo igual).
+
+- **Cliente:** Mi perfil → pestaña "Clave fiscal". Por cada CUIT con acceso: guardar (con casilla de consentimiento), reemplazar o borrar. Nunca la vuelve a ver; ve cuándo la guardó y la última vez que el estudio la vio.
+- **Estudio:** en la ficha del contribuyente, tarjeta "Clave fiscal guardada": "Ver clave fiscal" pide la contraseña del administrador (con límite de intentos), la muestra 60 segundos con "Copiar" y "Ocultar ahora". Cada vista: auditoría `FISCAL_KEY_VIEWED` y correo al cliente (sin la clave). También la puede borrar.
+- **Cifrado:** AES-256-GCM, IV al azar en cada guardado, datos asociados `estudio:contribuyente` (una fila copiada a otro contribuyente no abre). Llave `FISCAL_VAULT_KEY` (32 bytes en base64) del entorno; sin ella la función está apagada. Tabla nueva `FiscalCredential` (SCHEMA_VERSION `clave-fiscal-1`). No viaja en la copia de la demo de Vercel.
+- **Textos:** Mi perfil ya no dice "no guarda tu clave fiscal"; la configuración dice que nunca se pide por WhatsApp ni por mensaje. El bot no cambia.
+- **Probado:** typecheck; `npm run verify` 168 OK (nuevas V1 cifrado/alteración/otra llave, V2 sin llave, V3 permisos, contraseña, auditoría, correo sin la clave, reemplazo y borrado) + ARCA 10 OK; `next build` OK; navegador sobre la versión compilada (copia fuera de OneDrive, con `PUBLIC_DEMO_TOOLS=1` y `ENABLE_BOT_SIMULATOR=1`) 29 OK y 1 omitida, con el recorrido nuevo cliente guarda → estudio ve con contraseña (y rechazo con la incorrecta) → cliente borra. `next dev` en la copia falla al compilar `node:child_process` de `wsaa.ts` (ya pasaba; no es de este cambio). No probado: en el VPS.
+- **Pendiente en el VPS:** generar la llave (`openssl rand -base64 32`), agregarla como `FISCAL_VAULT_KEY=` en `/etc/contadorsmart/contadorsmart.env` y guardar una copia fuera del servidor.
+
 ## Nota de crédito C, aviso de ARCA sin certificado y tarjeta de contacto ✅ (01/12/2026, rama `feat/piloto-vps`)
 
 Surgieron del testing del 01/12: "La consulta a ARCA todavía no está habilitada" y facturas "sin validez fiscal" (falta el certificado de ARCA en el VPS: es un trámite, el código ya está), y el número de prueba de Meta (+1 555) que no se puede renombrar.

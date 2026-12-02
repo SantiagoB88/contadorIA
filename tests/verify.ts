@@ -51,7 +51,8 @@ import { computeMargin, coverageFor, getInvoices, suggestCategory, type PeriodMe
 import { createScaleVersion, findScaleForDate, listScales, type ScaleInput } from "@/modules/fiscal/scales";
 import { getCategoryAt, setCategory } from "@/modules/fiscal/category";
 import { createObligation, getDebtSummary, updateObligationStatus } from "@/modules/fiscal/obligations";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { decryptSecret, deleteFiscalKey, encryptSecret, getVaultStatus, revealFiscalKey, saveFiscalKey, setVaultKeyForTests } from "@/modules/fiscal/vault";
 import { passwordVersion, readSession, signSession } from "@/lib/signed-session";
 import { receiveInbound, retryPendingInbound, sendInvoicePdf } from "@/modules/bot/inbound";
 import { retryTick } from "@/modules/bot/retry-loop";
@@ -2750,6 +2751,70 @@ async function main() {
     assert.ok(a.ok && b.ok, `${a.message} / ${b.message}`);
     assert.equal(a.requestId, b.requestId);
     assert.equal(await prisma.serviceRequest.count({ where: { subject: "Pido: prueba simultánea" } }), 1);
+  });
+
+  console.log("Clave fiscal guardada (cifrada)");
+  await check("V1. cifrado: ida y vuelta, IV distinto cada vez, y no se abre con otra llave, otro contribuyente ni datos alterados", () => {
+    const k = randomBytes(32);
+    const a = encryptSecret("MiClave#2026", "est1", "tp1", k);
+    const b = encryptSecret("MiClave#2026", "est1", "tp1", k);
+    assert.notEqual(a.ciphertext + a.iv, b.ciphertext + b.iv);
+    assert.equal(decryptSecret(a, "est1", "tp1", k), "MiClave#2026");
+    assert.throws(() => decryptSecret(a, "est1", "tp1", randomBytes(32)));
+    assert.throws(() => decryptSecret(a, "est1", "tp2", k));
+    const tampered = Buffer.from(a.ciphertext, "base64");
+    tampered[0] ^= 1;
+    assert.throws(() => decryptSecret({ ...a, ciphertext: tampered.toString("base64") }, "est1", "tp1", k));
+  });
+  await check("V2. sin FISCAL_VAULT_KEY no se guarda nada", async () => {
+    setVaultKeyForTests(null);
+    try {
+      const r = await saveFiscalKey(clienteA, ana.id, "Clave123", true);
+      assert.equal(r.ok, false);
+      assert.equal(await prisma.fiscalCredential.count(), 0);
+    } finally {
+      setVaultKeyForTests(undefined);
+    }
+  });
+  await check("V3. guardar, ver con contraseña, avisar y borrar: permisos, auditoría y la clave nunca en la base ni en correos", async () => {
+    setVaultKeyForTests(randomBytes(32));
+    const SECRET = "ClaveFiscal-Prueba-9876";
+    try {
+      // Sin consentimiento o sin acceso, no se guarda.
+      assert.equal((await saveFiscalKey(clienteA, ana.id, SECRET, false)).ok, false);
+      assert.equal((await saveFiscalKey(clienteB, ana.id, SECRET, true)).ok, false);
+      assert.equal((await saveFiscalKey(otherAdmin, ana.id, SECRET, true)).ok, false);
+      const saved = await saveFiscalKey(clienteA, ana.id, SECRET, true);
+      assert.ok(saved.ok, saved.message);
+      const row = await prisma.fiscalCredential.findUniqueOrThrow({ where: { taxpayerId: ana.id } });
+      assert.ok(!row.ciphertext.includes(SECRET) && !Buffer.from(row.ciphertext, "base64").toString("utf8").includes(SECRET));
+      assert.equal((await getVaultStatus(clienteA, ana.id))?.saved, true);
+      assert.equal(await getVaultStatus(clienteB, ana.id), null);
+      // Solo el admin del estudio, con su contraseña.
+      assert.equal((await revealFiscalKey(clienteA, ana.id, "Demo1234!")).ok, false);
+      assert.equal((await revealFiscalKey(otherAdmin, ana.id, "Demo1234!")).ok, false);
+      assert.equal((await revealFiscalKey(admin, ana.id, "otra-cosa")).ok, false);
+      assert.equal(await prisma.auditEvent.count({ where: { action: "FISCAL_KEY_VIEWED", entityId: ana.id } }), 0);
+      const mailsBefore = await prisma.outboxEmail.count({ where: { to: clienteA.email } });
+      const seen = await revealFiscalKey(admin, ana.id, "Demo1234!");
+      assert.ok(seen.ok && seen.secret === SECRET, seen.message);
+      assert.equal(await prisma.auditEvent.count({ where: { action: "FISCAL_KEY_VIEWED", entityId: ana.id, actorId: admin.id } }), 1);
+      assert.equal(await prisma.outboxEmail.count({ where: { to: clienteA.email } }), mailsBefore + 1);
+      assert.equal((await getVaultStatus(clienteA, ana.id))?.views.length, 1);
+      // La clave no aparece en correos ni en la auditoría.
+      assert.ok(!(await prisma.outboxEmail.findFirst({ where: { body: { contains: SECRET } } })));
+      assert.ok(!(await prisma.auditEvent.findFirst({ where: { detail: { contains: SECRET } } })));
+      // Reemplazar y borrar.
+      assert.ok((await saveFiscalKey(clienteA, ana.id, "OtraClave-1", true)).ok);
+      assert.equal(await prisma.auditEvent.count({ where: { action: "FISCAL_KEY_REPLACED", entityId: ana.id } }), 1);
+      assert.equal((await deleteFiscalKey(clienteB, ana.id)).ok, false);
+      assert.ok((await deleteFiscalKey(clienteA, ana.id)).ok);
+      assert.equal(await prisma.fiscalCredential.count({ where: { taxpayerId: ana.id } }), 0);
+      assert.equal((await revealFiscalKey(admin, ana.id, "Demo1234!")).ok, false);
+    } finally {
+      setVaultKeyForTests(undefined);
+      await prisma.fiscalCredential.deleteMany();
+    }
   });
 
   console.log(`\n${passed} verificaciones OK`);

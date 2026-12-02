@@ -42,7 +42,7 @@ export const SETUP_STATUS_LABEL: Record<SetupStatus, string> = {
 };
 
 export const ARCA_NOT_AVAILABLE =
-  "ContadorIA todavía no se conecta con ARCA: no emite facturas reales ni consulta tus datos fiscales. No hace falta que hagas nada ahora; cuando esté disponible, el estudio te va a guiar. Nunca te vamos a pedir tu clave fiscal por WhatsApp ni por la web.";
+  "ContadorIA todavía no se conecta con ARCA: no emite facturas reales ni consulta tus datos fiscales. No hace falta que hagas nada ahora; cuando esté disponible, el estudio te va a guiar. Nunca te vamos a pedir tu clave fiscal por WhatsApp ni por mensaje.";
 
 export async function getSetup(user: CurrentUser): Promise<Setup> {
   const [dbUser, link, accesses, pending, help] = await Promise.all([
@@ -194,7 +194,7 @@ export async function getSetup(user: CurrentUser): Promise<Setup> {
     key: "arca",
     label: "Conexión con ARCA",
     status: allVerified ? "LISTO" : "NO_DISPONIBLE",
-    detail: padronText || withCae.length ? `${padronText ?? ""} ${caeText} Nunca te vamos a pedir tu clave fiscal.`.trim() : ARCA_NOT_AVAILABLE,
+    detail: padronText || withCae.length ? `${padronText ?? ""} ${caeText} Nunca te vamos a pedir tu clave fiscal por WhatsApp ni por mensaje.`.trim() : ARCA_NOT_AVAILABLE,
   });
   return {
     items,

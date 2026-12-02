@@ -41,6 +41,9 @@
 - [x] ARCA: identificar al consumidor final desde $10.000.000 (constante en src/modules/billing/consumer-threshold.ts; validar la norma con el estudio)
 - [ ] ARCA: concepto (productos/servicios) por factura en lugar de uno por configuración
 - [ ] ARCA: certificado de producción y delegación de cada cliente
+- [x] Clave fiscal guardada y cifrada (Mi perfil → Clave fiscal; el estudio la ve con su contraseña, con auditoría y aviso) (02/12/2026)
+- [ ] Clave fiscal guardada: cargar `FISCAL_VAULT_KEY` en el VPS y guardar una copia de la llave fuera del servidor
+- [ ] Clave fiscal guardada: rotación de la llave (hoy `keyVersion` = 1; cambiarla deja ilegibles las guardadas)
 - [x] Feedback de testing, entregas 2 a 5: activación por correo, Mi resumen, Documentos, Mi estudio
 - [ ] Probar la activación por correo real en un celular (SMTP y APP_URL en el VPS)
 - [ ] Recategorización: validar con el estudio el período oficial (semestral) y la regla para contribuyentes con menos de 12 meses

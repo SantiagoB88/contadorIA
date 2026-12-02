@@ -27,4 +27,5 @@ Leé `docs/estado.md`, `docs/decisiones.md` y `docs/backlog.md`. Mantenelos actu
 - Formularios con Server Actions: usar `ActionForm` + `useActionForm` (`src/components/ActionForm.tsx`), no `<form action>`, para que React no vacíe ni desarme el formulario después de enviar.
 - Interfaz en español de Argentina. Todo lo simulado se marca como DEMO.
 - Bot de WhatsApp: vive en `src/modules/bot/` y usa los mismos servicios que la web (ver `docs/whatsapp-contratos.md`). La identidad sale solo del vínculo verificado (`ChannelLink`); nunca pedir clave fiscal ni contraseña por chat. El simulador (`/dev/whatsapp`) solo existe en local.
+- Clave fiscal guardada (opcional, pedido del usuario): solo se carga en la web (Mi perfil → Clave fiscal), cifrada con AES-256-GCM y la llave `FISCAL_VAULT_KEY` del entorno (`src/modules/fiscal/vault.ts`). Solo un administrador la ve, reingresando su contraseña; cada vista va a la auditoría y avisa por correo al cliente. Nunca escribirla en registros, correos, auditoría, la copia de la demo ni WhatsApp.
 - Fuera de alcance por ahora: IA, ARCA real, cobros, plantillas de WhatsApp.

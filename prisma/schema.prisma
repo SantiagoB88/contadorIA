@@ -165,6 +165,7 @@ model Taxpayer {
   debtReview      DebtReview?
   serviceRequests ServiceRequest[]
   documents       Document[]
+  fiscalCredential FiscalCredential?
 
   @@unique([studyId, cuit])
 }
@@ -636,4 +637,25 @@ model ArcaLock {
   key       String   @id
   holder    String
   expiresAt DateTime
+}
+
+// Clave fiscal que el cliente decide guardar (opcional). Cifrada con AES-256-GCM: la llave (FISCAL_VAULT_KEY) vive en
+// el entorno del servidor, nunca en la base. Solo un administrador del estudio la puede ver, reingresando su
+// contraseña; cada vista queda en la auditoría y se avisa por correo a los clientes con acceso. El cliente la puede
+// reemplazar o borrar cuando quiera. Nunca se pide ni se manda por WhatsApp. Ver src/modules/fiscal/vault.ts.
+model FiscalCredential {
+  id             String    @id @default(cuid())
+  studyId        String
+  taxpayerId     String    @unique
+  taxpayer       Taxpayer  @relation(fields: [taxpayerId], references: [id])
+  ciphertext     String // base64
+  iv             String // base64, 12 bytes al azar en cada guardado
+  authTag        String // base64
+  keyVersion     Int       @default(1)
+  savedById      String
+  consentAt      DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+  lastViewedAt   DateTime?
+  lastViewedById String?
 }

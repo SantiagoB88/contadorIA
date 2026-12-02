@@ -165,6 +165,10 @@ export const MAX_FILES_PER_UPLOAD = 3;
 // Texto visible de cada evento de la auditoría (el código queda en la base).
 export const AUDIT_ACTION_LABEL: Record<string, string> = {
   LOGIN: "Ingresó",
+  FISCAL_KEY_SAVED: "Guardó la clave fiscal (cifrada)",
+  FISCAL_KEY_REPLACED: "Reemplazó la clave fiscal guardada",
+  FISCAL_KEY_DELETED: "Borró la clave fiscal guardada",
+  FISCAL_KEY_VIEWED: "Vio la clave fiscal guardada",
   SEED: "Creó los datos de demo",
   USER_REGISTER: "Se registró",
   EMAIL_VERIFIED: "Verificó su correo",

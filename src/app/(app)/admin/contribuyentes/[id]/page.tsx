@@ -20,6 +20,8 @@ import { DocumentCorrectionForms, DocumentUploadForm, DocumentVisibilityButton }
 import { RequestList, docCategoryLabel } from "@/components/requests/RequestViews";
 import { DOC_CATEGORY_LABEL } from "@/lib/constants";
 import { PadronCard } from "@/components/fiscal/PadronCard";
+import { DeleteFiscalKeyForm, RevealFiscalKeyForm } from "@/components/fiscal/FiscalKeyForms";
+import { getVaultStatus, VAULT_SETUP_HINT } from "@/modules/fiscal/vault";
 import { arcaStartMonth, getPadronView, padronEnabled, padronSetupHint } from "@/modules/fiscal/padron";
 
 export const metadata = { title: "Administrar contribuyente · ContadorIA" };
@@ -41,7 +43,7 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
   if (!taxpayer) notFound();
 
   const today = todayAR();
-  const [invoices, scale, history, debt, documents, requests, padron] = await Promise.all([
+  const [invoices, scale, history, debt, documents, requests, padron, vault] = await Promise.all([
     prisma.invoice.findMany({
       where: { taxpayerId: taxpayer.id, environment: APP_MODE },
       orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
@@ -53,6 +55,7 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
     listDocuments(admin, { taxpayerId: taxpayer.id }),
     listRequestsForUser(admin, { taxpayerId: taxpayer.id, view: "todas" }, 8),
     getPadronView(admin.studyId, taxpayer.cuit),
+    getVaultStatus(admin, taxpayer.id),
   ]);
   const arcaMonth = arcaStartMonth(padron);
 
@@ -254,6 +257,41 @@ export default async function AdminTaxpayerPage({ params }: { params: Promise<{ 
           <RequestList rows={requests} hrefBase="/admin/solicitudes" empty="Este contribuyente no tiene solicitudes." />
         </Card>
       </div>
+
+      <Card id="clave-fiscal" className="scroll-mt-6">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="font-semibold text-navy">Clave fiscal guardada</h2>
+          <Badge tone={vault?.saved ? "success" : "neutral"}>{vault?.saved ? "Guardada (cifrada)" : "No la guardó"}</Badge>
+        </div>
+        {!vault?.enabled ? (
+          <p className="mt-2 text-sm text-slate-600">Función apagada. {VAULT_SETUP_HINT}</p>
+        ) : !vault.saved ? (
+          <p className="mt-2 text-sm text-slate-600">
+            El cliente no guardó su clave fiscal. La puede cargar él desde Mi perfil → Clave fiscal (nunca pedírsela por WhatsApp ni por mensaje).
+          </p>
+        ) : (
+          <div className="mt-2 space-y-4 text-sm text-slate-700">
+            <p>
+              Guardada por el cliente el {vault.savedAt ? formatDateTimeAR(vault.savedAt) : "—"}. Usala solo para trámites del
+              cliente. Si la ves, queda registrado y el cliente recibe un correo.
+            </p>
+            <RevealFiscalKeyForm taxpayerId={taxpayer.id} />
+            {vault.views.length > 0 && (
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800">Últimas vistas</h3>
+                <ul className="mt-1 space-y-0.5 text-slate-600">
+                  {vault.views.map((v, i) => (
+                    <li key={i}>
+                      {formatDateTimeAR(v.at)} · {v.by}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <DeleteFiscalKeyForm taxpayerId={taxpayer.id} label="Borrar la clave guardada" />
+          </div>
+        )}
+      </Card>
 
       <Card>
         <h2 className="font-semibold text-navy">Usuarios con acceso</h2>

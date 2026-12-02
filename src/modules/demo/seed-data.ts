@@ -99,6 +99,7 @@ async function wipe() {
   await prisma.invoice.deleteMany();
   await prisma.invoiceRecipient.deleteMany();
   await prisma.dataCoverage.deleteMany();
+  await prisma.fiscalCredential.deleteMany();
   await prisma.taxpayerAccess.deleteMany();
   await prisma.accessRequest.deleteMany();
   await prisma.authToken.deleteMany();
