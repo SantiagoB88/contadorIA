@@ -13,6 +13,7 @@ import { prisma } from "@/lib/db";
 import { InvoiceStatusBadge } from "@/components/billing/InvoiceStatusBadge";
 import { CreditNotePanel, DeleteDraftButton, DuplicateButton, EmitPanel, VerifyArcaButton } from "@/components/billing/InvoiceActions";
 import { Card, Notice, PageHeader } from "@/components/ui";
+import { BILLING_MODE_NOTICE, billingModeFor } from "@/modules/billing/mode";
 
 export const metadata = { title: "Factura · ContadorIA" };
 
@@ -34,6 +35,7 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
   ]);
   const creditDone = !!credit && ([INVOICE_STATUS.SIMULADO, INVOICE_STATUS.AUTORIZADO] as string[]).includes(credit.status);
   const canCredit = !creditNote && !creditDone && creditNoteProblem(invoice) === null;
+  const billing = billingModeFor(invoice.taxpayer.cuit);
   const number = formatInvoiceNumber(invoice.invoiceType, invoice.pointOfSale, invoice.number);
   const docText =
     invoice.recipientDocType === "CUIT" && invoice.recipientDocNumber
@@ -198,11 +200,10 @@ export default async function FacturaPage({ params }: { params: Promise<{ id: st
       {isDraft && !creditNote && (
         <Card>
           <h2 className="font-semibold text-navy">Confirmar</h2>
-          <p className="mt-1 mb-4 text-sm text-slate-600">
-            La emisión es simulada: se asigna un número interno y queda en el historial, pero no se envía nada a ARCA (sin
-            CAE y sin validez fiscal).
+          <p className={`mt-1 mb-4 text-sm ${billing.mode === "PRODUCCION" ? "rounded-lg bg-amber-50 px-3 py-2 text-amber-900" : "text-slate-600"}`}>
+            {BILLING_MODE_NOTICE[billing.mode].confirm}
           </p>
-          <EmitPanel invoiceId={invoice.id} idempotencyKey={randomUUID()} isDemo={APP_MODE === "DEMO"} />
+          <EmitPanel invoiceId={invoice.id} idempotencyKey={randomUUID()} isDemo={APP_MODE === "DEMO"} mode={billing.mode} />
           <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-100 pt-4">
             <Link
               href={`/facturas/${invoice.id}/editar`}

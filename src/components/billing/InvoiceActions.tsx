@@ -9,21 +9,37 @@ import { Feedback } from "@/components/forms";
  * Confirmación de la emisión. La clave de idempotencia viene del servidor al dibujar la página:
  * un doble clic o un reintento mandan la misma clave y no se duplica el comprobante.
  */
-export function EmitPanel({ invoiceId, idempotencyKey, isDemo }: { invoiceId: string; idempotencyKey: string; isDemo: boolean }) {
+const EMIT_LABEL = { PRODUCCION: "Emitir con ARCA (factura real)", HOMOLOGACION: "Emitir prueba con ARCA", SIMULADO: "Confirmar emisión simulada" } as const;
+
+export function EmitPanel({
+  invoiceId,
+  idempotencyKey,
+  isDemo,
+  mode = "SIMULADO",
+}: {
+  invoiceId: string;
+  idempotencyKey: string;
+  isDemo: boolean;
+  mode?: keyof typeof EMIT_LABEL;
+}) {
   const [state, action] = useActionForm<SimpleState>(emitInvoiceAction, {});
   return (
-    <ActionForm form={action} className="space-y-4">
+    <ActionForm
+      form={action}
+      className="space-y-4"
+      confirmMessage={mode === "PRODUCCION" ? "¿Emitir la factura con ARCA? Es una factura real con validez fiscal y no se puede borrar." : undefined}
+    >
       <input type="hidden" name="invoiceId" value={invoiceId} />
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <Feedback state={state} />
-      {isDemo && (
+      {isDemo && mode === "SIMULADO" && (
         <label className="flex items-start gap-2 text-sm text-slate-700">
           <input type="checkbox" name="simulateRejection" className="mt-0.5 h-4 w-4 accent-brand-600" />
           <span>Simular un rechazo (para probar ese caso; no suma en los totales)</span>
         </label>
       )}
       <SubmitButton pendingText="Emitiendo…" className="w-full sm:w-auto">
-        Confirmar emisión simulada
+        {EMIT_LABEL[mode]}
       </SubmitButton>
     </ActionForm>
   );

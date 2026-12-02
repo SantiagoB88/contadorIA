@@ -7,6 +7,7 @@ import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpaye
 import { listRecipients, MAX_DAYS_BACK, recipientLabel } from "@/modules/billing/service";
 import { InvoiceForm } from "@/components/billing/InvoiceForm";
 import { Card, EmptyState, Notice, PageHeader } from "@/components/ui";
+import { BILLING_MODE_NOTICE, billingModeFor } from "@/modules/billing/mode";
 
 export const metadata = { title: "Nueva factura · ContadorIA" };
 
@@ -27,6 +28,7 @@ export default async function NuevaFacturaPage({ searchParams }: { searchParams:
   }
 
   const recipients = await listRecipients(taxpayer.id);
+  const notice = BILLING_MODE_NOTICE[billingModeFor(taxpayer.cuit).mode];
   const today = todayAR();
   const minDate = [addDaysYmd(today, -MAX_DAYS_BACK), taxpayer.startDate ?? ""].sort().at(-1)!;
 
@@ -38,9 +40,8 @@ export default async function NuevaFacturaPage({ searchParams }: { searchParams:
         </Link>
       </div>
       <PageHeader title="Nueva factura" subtitle={`Emisor: ${taxpayer.name} · Factura C (monotributo)`} />
-      <Notice tone="warning" title="Facturación sin conexión con ARCA">
-        Primero se guarda como borrador. En el paso siguiente revisás y confirmás una emisión <strong>simulada</strong>: sin
-        CAE y sin validez fiscal.
+      <Notice tone={notice.tone} title={notice.title}>
+        Primero se guarda como borrador; en el paso siguiente la revisás antes de confirmar. {notice.text}
       </Notice>
       <Card>
         <InvoiceForm

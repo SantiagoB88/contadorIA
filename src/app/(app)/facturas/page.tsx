@@ -2,7 +2,8 @@ import { requireModule } from "@/lib/plan-guard";
 import { signedInvoiceCents } from "@/modules/billing/kinds";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { BILLING_SIMULATED_NOTICE, ROLES } from "@/lib/constants";
+import { ROLES } from "@/lib/constants";
+import { BILLING_MODE_NOTICE, billingModeFor } from "@/modules/billing/mode";
 import { formatARS } from "@/lib/money";
 import { formatDateAR } from "@/lib/dates";
 import { getAccessibleTaxpayers, getAuthorizedTaxpayer } from "@/modules/taxpayers/access";
@@ -19,6 +20,7 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 const STATUS_OPTIONS = [
   { value: "", label: "Todos" },
   { value: "BORRADOR", label: "Borradores" },
+  { value: "AUTORIZADO", label: "Autorizadas por ARCA" },
   { value: "SIMULADO", label: "Emitidas (simulación)" },
   { value: "RECHAZADO", label: "Rechazadas" },
   { value: "EN_PROCESO", label: "En proceso" },
@@ -72,6 +74,8 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
     page: Number(first(sp.pagina) ?? "1") || 1,
   };
   const { rows, total, page, pageCount } = await listInvoices(taxpayer.id, filters);
+  const billing = billingModeFor(taxpayer.cuit);
+  const notice = BILLING_MODE_NOTICE[billing.mode];
 
   const pageHref = (p: number) => {
     const params = new URLSearchParams({ c: taxpayer.id });
@@ -86,7 +90,7 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Facturación" subtitle={`${taxpayer.name} · Factura C · punto de venta de demostración`}>
+      <PageHeader title="Facturación" subtitle={`${taxpayer.name} · Factura C · ${billing.pointOfSale ? `punto de venta ${billing.pointOfSale}` : "punto de venta de demostración"}`}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <TaxpayerPicker
             action="/facturas"
@@ -102,8 +106,8 @@ export default async function FacturasPage({ searchParams }: { searchParams: Sea
         </div>
       </PageHeader>
 
-      <Notice tone="warning" title="Facturación sin conexión con ARCA">
-        {BILLING_SIMULATED_NOTICE}
+      <Notice tone={notice.tone} title={notice.title}>
+        {notice.text}
       </Notice>
 
       <Card>

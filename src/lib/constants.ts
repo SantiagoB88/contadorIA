@@ -80,9 +80,6 @@ export function isCountedInvoice(inv: { status: string; arcaEnv?: string | null 
   return COUNTED_INVOICE_STATUSES.includes(inv.status) || (inv.status === PRODUCTION_AUTHORIZED.status && inv.arcaEnv === PRODUCTION_AUTHORIZED.arcaEnv);
 }
 
-/** Aviso único de la facturación mientras no haya conexión con ARCA (web y bot dicen lo mismo). */
-export const BILLING_SIMULATED_NOTICE =
-  "La facturación todavía no está conectada con ARCA: los comprobantes se emiten en forma simulada, sin CAE y sin validez fiscal.";
 
 export const SESSION_COOKIE = "cs_session";
 export const SESSION_DAYS = 7;

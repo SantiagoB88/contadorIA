@@ -326,7 +326,7 @@ test("receptor nuevo en la web: CUIT primero, razón social y alias separados, s
     );
     expect(order[0]).toBeLessThan(order[1]);
     expect(order[1]).toBeLessThan(order[2]);
-    await expect(page.getByText(/La consulta automática de la razón social en ARCA todavía no está conectada/)).toBeVisible();
+    await expect(page.getByText(/La razón social no se completa sola/)).toBeVisible();
     await page.locator("#docNumber").fill(cuit);
     await page.getByLabel("Razón social").fill(legal);
     await page.getByLabel("Condición frente al IVA").selectOption("RESPONSABLE_INSCRIPTO");

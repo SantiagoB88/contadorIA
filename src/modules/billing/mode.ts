@@ -1,0 +1,37 @@
+import { wsfeFor } from "@/providers/arca/wsfe-setup";
+
+// Cómo se emite hoy para un CUIT: la misma decisión que toma emitInvoice al confirmar (wsfeFor). Las pantallas usan
+// esto para no decir "simulada" cuando en realidad se pide el CAE a ARCA (y al revés).
+
+export type BillingMode = "PRODUCCION" | "HOMOLOGACION" | "SIMULADO";
+
+export function billingModeFor(cuit: string): { mode: BillingMode; pointOfSale: number | null } {
+  const setup = wsfeFor(cuit);
+  if (!setup) return { mode: "SIMULADO", pointOfSale: null };
+  return { mode: setup.client.env === "PRODUCCION" ? "PRODUCCION" : "HOMOLOGACION", pointOfSale: setup.pointOfSale };
+}
+
+type Notice = { tone: "info" | "warning"; title: string; text: string; confirm: string };
+
+export const BILLING_MODE_NOTICE: Record<BillingMode, Notice> = {
+  PRODUCCION: {
+    tone: "info",
+    title: "Facturación con ARCA",
+    text: "Las facturas se emiten con ARCA: al confirmar se pide el CAE y la factura tiene validez fiscal. Una autorizada no se puede borrar; si sale con un error, se anula con una nota de crédito.",
+    confirm:
+      "Al confirmar se pide el CAE a ARCA: es una factura real, con validez fiscal, y suma en tus ingresos. No se puede borrar; si tiene un error, se anula con una nota de crédito. Revisá bien los datos.",
+  },
+  HOMOLOGACION: {
+    tone: "warning",
+    title: "Facturación de prueba con ARCA (homologación)",
+    text: "Las facturas se piden a ARCA en su ambiente de prueba: tienen un CAE de prueba, sin validez fiscal, y no suman en tus ingresos.",
+    confirm: "Al confirmar se pide un CAE de prueba a ARCA (homologación): sin validez fiscal y no suma en tus ingresos.",
+  },
+  SIMULADO: {
+    tone: "warning",
+    title: "Facturación sin conexión con ARCA",
+    text: "La facturación de este CUIT todavía no está conectada con ARCA: los comprobantes se emiten en forma simulada, sin CAE y sin validez fiscal.",
+    confirm:
+      "La emisión es simulada: se asigna un número interno y queda en el historial, pero no se envía nada a ARCA (sin CAE y sin validez fiscal).",
+  },
+};

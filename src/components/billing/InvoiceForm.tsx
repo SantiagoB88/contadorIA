@@ -175,8 +175,8 @@ export function InvoiceForm({
             </div>
             {docType === "CUIT" && !padronAvailable && (
               <p className="text-xs text-slate-600 sm:col-span-2">
-                La consulta automática de la razón social en ARCA todavía no está conectada: escribila como figura en la
-                constancia de inscripción. Validamos el formato del CUIT, no que esté inscripto.
+                La razón social no se completa sola: escribila como figura en la constancia de inscripción del receptor.
+                Validamos el formato del CUIT, no que esté inscripto.
               </p>
             )}
             <div className="sm:col-span-2">

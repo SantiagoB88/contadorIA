@@ -1107,7 +1107,7 @@ async function main() {
     const hello = await say(NUEVO, "hola");
     assert.match(hello.text, /¿Cómo querés empezar\?/);
     for (const t of ["Ya tengo cuenta", "Quiero registrarme", "Conocer el servicio"]) assert.ok(hasChoice(NUEVO, t), t);
-    assert.match((await tap(NUEVO, "Conocer el servicio")).text, /No hay conexión con ARCA/);
+    assert.match((await tap(NUEVO, "Conocer el servicio")).text, /con ARCA si tu CUIT ya está habilitado/);
     // "Quiero registrarme" ofrece el alta por chat; acá se prueba la alternativa por la web.
     assert.match((await tap(NUEVO, "Quiero registrarme")).text, /Te creo la cuenta acá mismo/);
     const alta = await tap(NUEVO, "Prefiero la web");
@@ -2814,6 +2814,25 @@ async function main() {
     } finally {
       setVaultKeyForTests(undefined);
       await prisma.fiscalCredential.deleteMany();
+    }
+  });
+
+  console.log("Avisos de facturación según el modo real del CUIT");
+  await check("F-MODO. el aviso sigue la misma decisión que la emisión: simulada, homologación o producción", async () => {
+    const { billingModeFor, BILLING_MODE_NOTICE } = await import("@/modules/billing/mode");
+    const fake = (env: "PRODUCCION" | "HOMOLOGACION") => ({ client: { env } as unknown as WsfeClient, pointOfSale: 1, cuits: ["23447883449"], concept: 2 as const });
+    try {
+      setWsfeForTests(null);
+      assert.equal(billingModeFor("23447883449").mode, "SIMULADO");
+      setWsfeForTests(fake("PRODUCCION"));
+      assert.deepEqual(billingModeFor("23447883449"), { mode: "PRODUCCION", pointOfSale: 1 });
+      assert.equal(billingModeFor("20123456786").mode, "SIMULADO"); // otro CUIT sigue simulado
+      assert.match(BILLING_MODE_NOTICE.PRODUCCION.confirm, /CAE/);
+      assert.doesNotMatch(BILLING_MODE_NOTICE.PRODUCCION.text, /simulad/);
+      setWsfeForTests(fake("HOMOLOGACION"));
+      assert.equal(billingModeFor("23447883449").mode, "HOMOLOGACION");
+    } finally {
+      setWsfeForTests(undefined);
     }
   });
 

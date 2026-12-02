@@ -1,5 +1,15 @@
 # Estado · 16/11/2026 (entrega 5 + mejoras del primer testing con usuarios)
 
+## Avisos de facturación según el modo real ✅ (02/12/2026, rama `feat/piloto-vps`)
+
+En producción, Facturas y Nueva factura seguían diciendo "Facturación sin conexión con ARCA… simulada" aunque al confirmar se pedía el CAE a ARCA producción (el aviso era fijo). Ahora salen de `billingModeFor(cuit)` (`src/modules/billing/mode.ts`), que usa la misma decisión que la emisión (`wsfeFor`): producción, homologación o simulada.
+
+- **Producción:** aviso "Facturación con ARCA"; en Confirmar, texto resaltado (factura real, no se borra, se anula con nota de crédito), botón "Emitir con ARCA (factura real)" y confirmación antes de enviar. Subtítulo con el punto de venta real y filtro "Autorizadas por ARCA".
+- **Homologación:** "Facturación de prueba con ARCA", botón "Emitir prueba con ARCA". **Simulada:** igual que antes ("Confirmar emisión simulada").
+- **Razón social:** el formulario nunca la completa solo (no hay consulta al padrón en la factura); el texto ahora dice eso, sin "todavía no está conectada".
+- **Bot:** "Conocer el servicio" ya no dice "No hay conexión con ARCA".
+- **Probado:** typecheck; `npm run verify` 169 OK (nueva F-MODO) + ARCA 10 OK; `next build` OK; navegador sobre la versión compilada 28 OK + 1 omitida; la pantalla visual del cliente dio una vez el #418 intermitente de Movimientos (backlog) y pasó al repetirla (3/3). No probado: el aviso de producción en el VPS (lo dice la configuración, no una prueba en pantalla).
+
 ## Clave fiscal guardada y cifrada ✅ (02/12/2026, rama `feat/piloto-vps`)
 
 Pedido del usuario (se le recomendó la delegación en ARCA y prefirió tenerlo igual).
